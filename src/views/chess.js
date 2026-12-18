@@ -7,15 +7,81 @@ const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9 };
 const START_COUNTS = { p: 8, n: 2, b: 2, r: 2, q: 1 };
 
+const SPRITE_W = 683;
+const SPRITE_H = 611;
+const SPRITE_SCALE = 0.5;
+
+const CAPTURED_SPRITES = {
+  b: {
+    p: {
+      1: { x: 1, y: 355, w: 24, h: 31 },
+      2: { x: 1, y: 305, w: 38, h: 31 },
+      3: { x: 1, y: 255, w: 52, h: 31 },
+      4: { x: 1, y: 205, w: 66, h: 31 },
+      5: { x: 1, y: 155, w: 80, h: 31 },
+      6: { x: 1, y: 105, w: 94, h: 31 },
+      7: { x: 1, y: 50, w: 108, h: 36 },
+      8: { x: 1, y: 0, w: 122, h: 36 },
+    },
+    b: { 1: { x: 135, y: 50, w: 28, h: 36 }, 2: { x: 135, y: 0, w: 43, h: 36 } },
+    n: { 1: { x: 190, y: 50, w: 29, h: 36 }, 2: { x: 190, y: 0, w: 43, h: 36 } },
+    r: { 1: { x: 241, y: 50, w: 28, h: 36 }, 2: { x: 241, y: 0, w: 43, h: 36 } },
+    q: { 1: { x: 289, y: 0, w: 35, h: 36 } },
+  },
+  w: {
+    p: {
+      1: { x: 360, y: 355, w: 25, h: 31 },
+      2: { x: 360, y: 305, w: 39, h: 31 },
+      3: { x: 360, y: 255, w: 53, h: 31 },
+      4: { x: 360, y: 205, w: 67, h: 31 },
+      5: { x: 360, y: 155, w: 81, h: 31 },
+      6: { x: 360, y: 105, w: 95, h: 31 },
+      7: { x: 360, y: 50, w: 109, h: 36 },
+      8: { x: 360, y: 0, w: 123, h: 36 },
+    },
+    b: { 1: { x: 495, y: 50, w: 27, h: 36 }, 2: { x: 495, y: 0, w: 43, h: 36 } },
+    n: { 1: { x: 549, y: 50, w: 30, h: 36 }, 2: { x: 549, y: 0, w: 44, h: 36 } },
+    r: { 1: { x: 601, y: 50, w: 28, h: 36 }, 2: { x: 601, y: 0, w: 43, h: 36 } },
+    q: { 1: { x: 649, y: 0, w: 34, h: 36 } },
+  },
+};
+
+function capturedSpriteHtml(capturedColor, counts) {
+  const sheet = CAPTURED_SPRITES[capturedColor];
+  if (!sheet || !counts) return '';
+  const parts = [];
+  for (const type of ['p', 'b', 'n', 'r', 'q']) {
+    let n = counts[type] || 0;
+    if (n <= 0) continue;
+    const maxKey = type === 'p' ? 8 : type === 'q' ? 1 : 2;
+    while (n > 0) {
+      const take = Math.min(n, maxKey);
+      const r = sheet[type][take];
+      if (!r) break;
+      const w = (r.w * SPRITE_SCALE).toFixed(1);
+      const h = (r.h * SPRITE_SCALE).toFixed(1);
+      const bx = -(r.x * SPRITE_SCALE).toFixed(1);
+      const by = -(r.y * SPRITE_SCALE).toFixed(1);
+      const bw = (SPRITE_W * SPRITE_SCALE).toFixed(1);
+      const bh = (SPRITE_H * SPRITE_SCALE).toFixed(1);
+      parts.push(
+        `<span class="ch-cap-spr ${capturedColor === 'b' ? 'blk' : 'wht'}" style="width:${w}px;height:${h}px;background-position:${bx}px ${by}px;background-size:${bw}px ${bh}px;"></span>`
+      );
+      n -= take;
+    }
+  }
+  return parts.join('');
+}
+
 const TIME_GROUPS = [
   {
     category: 'bullet',
     title: 'Bala',
     icon: ICONS.bullet,
     options: [
-      { key: 'bullet1', label: '1 min', shortLabel: '1+0', baseMs: 60_000 },
-      { key: 'bullet1_1', label: '1 + 1', shortLabel: '1+1', baseMs: 60_000 },
-      { key: 'bullet2_1', label: '2 + 1', shortLabel: '2+1', baseMs: 120_000 },
+      { key: 'bullet1', label: '1', shortLabel: '1+0', baseMs: 60_000 },
+      { key: 'bullet1_1', label: '1+1', shortLabel: '1+1', baseMs: 60_000 },
+      { key: 'bullet2_1', label: '2+1', shortLabel: '2+1', baseMs: 120_000 },
     ],
   },
   {
@@ -23,27 +89,19 @@ const TIME_GROUPS = [
     title: 'Blitz',
     icon: ICONS.blitz,
     options: [
-      { key: 'blitz3', label: '3 min', shortLabel: '3+0', baseMs: 180_000 },
-      { key: 'blitz3_2', label: '3 + 2', shortLabel: '3+2', baseMs: 180_000 },
-      { key: 'blitz5', label: '5 min', shortLabel: '5+0', baseMs: 300_000 },
+      { key: 'blitz3', label: '3', shortLabel: '3+0', baseMs: 180_000 },
+      { key: 'blitz3_2', label: '3+2', shortLabel: '3+2', baseMs: 180_000 },
+      { key: 'blitz5', label: '5', shortLabel: '5+0', baseMs: 300_000 },
     ],
   },
   {
     category: 'rapid',
-    title: 'Rápida',
+    title: 'Clásico',
     icon: ICONS.rapid,
     options: [
-      { key: 'rapid10', label: '10 min', shortLabel: '10+0', baseMs: 600_000 },
-      { key: 'rapid10_5', label: '10 + 5', shortLabel: '10+5', baseMs: 600_000 },
-      { key: 'classic15_10', label: '15 + 10', shortLabel: '15+10', baseMs: 900_000 },
-    ],
-  },
-  {
-    category: 'unlimited',
-    title: 'Sin reloj',
-    icon: ICONS.unlimited,
-    options: [
-      { key: 'unlimited', label: 'Sin reloj', shortLabel: 'Sin reloj', baseMs: 0 },
+      { key: 'rapid10', label: '10', shortLabel: '10+0', baseMs: 600_000 },
+      { key: 'rapid10_5', label: '10+5', shortLabel: '10+5', baseMs: 600_000 },
+      { key: 'unlimited', label: 'Sin tiempo', shortLabel: 'Sin reloj', baseMs: 0 },
     ],
   },
 ];
@@ -53,7 +111,7 @@ const ALL_TIME_OPTIONS = TIME_GROUPS.flatMap((g) =>
 );
 
 function getTimeMeta(key) {
-  return ALL_TIME_OPTIONS.find((o) => o.key === key) || ALL_TIME_OPTIONS.find((o) => o.key === 'blitz5');
+  return ALL_TIME_OPTIONS.find((o) => o.key === key) || ALL_TIME_OPTIONS.find((o) => o.key === 'rapid10');
 }
 
 function getCategoryIcon(category) {
@@ -137,11 +195,11 @@ function computeMaterial(chess) {
       else sb += PIECE_VALUES[cell.type];
     }
   }
-  const byW = [];
-  const byB = [];
-  for (const t of ['q', 'r', 'b', 'n', 'p']) {
-    for (let i = 0; i < Math.max(0, START_COUNTS[t] - alive.b[t]); i++) byW.push(t);
-    for (let i = 0; i < Math.max(0, START_COUNTS[t] - alive.w[t]); i++) byB.push(t);
+  const byW = { p: 0, b: 0, n: 0, r: 0, q: 0 };
+  const byB = { p: 0, b: 0, n: 0, r: 0, q: 0 };
+  for (const t of ['p', 'b', 'n', 'r', 'q']) {
+    byW[t] = Math.max(0, START_COUNTS[t] - alive.b[t]);
+    byB[t] = Math.max(0, START_COUNTS[t] - alive.w[t]);
   }
   return { byW, byB, diff: sw - sb };
 }
@@ -175,7 +233,7 @@ function getArrowColorKey(e) {
 export function mountChessView({ container, socket, user, onlineUsers, params }) {
   // Estado general de UI: pregame | game
   let screen = 'pregame';
-  let preTab = 'invite'; // invite | history | players
+  let preTab = 'invite'; // invite | history
 
   // Datos de pre-partida
   let tables = [];
@@ -183,10 +241,7 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
   let allPlayers = [];
   let serverHistory = [];
   let historySearch = '';
-  let playersSearch = '';
-  let timePref = 'blitz5';
-  let timeOpen = false;
-  let colorPref = 'random';
+  let timePref = 'rapid10';
   let selectedOpponent = null; // { id, username, avatar, elo } | null
   let invitedSet = new Set();
 
@@ -203,7 +258,6 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
   let legalTargets = [];
   let pendingPromo = null;
   let boardTheme = localStorage.getItem('bebop_chess_theme') || 'classic';
-  let sideTab = 'moves';
   let drag = null;
   let clockTimer = null;
   let resultDismissed = false;
@@ -238,21 +292,19 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
   }
 
   /* ====================
-     SHELL PERSISTENTE: TABLERO IZQUIERDA + MENU DERECHA
+     SHELL PERSISTENTE: TABLERO FULL-HEIGHT IZQUIERDA + PANEL DERECHA
      ==================== */
 
   function mountShell() {
     container.innerHTML = `
       <div class="ch-game theme-${boardTheme}" id="chGameRoot">
         <div class="ch-board-col">
-          <div class="ch-player" id="chTopPlayer"></div>
           <div class="ch-board-wrap" id="chBoardWrap">
             <div class="ch-board" id="chBoard"></div>
             <svg class="ch-arrows" id="chArrows" viewBox="0 0 100 100" aria-hidden="true"></svg>
             <div class="ch-overlay hidden" id="chPromo"></div>
             <div class="ch-overlay hidden" id="chResult"></div>
           </div>
-          <div class="ch-player" id="chBottomPlayer"></div>
         </div>
         <aside class="ch-side" id="chSide"></aside>
       </div>
@@ -276,87 +328,6 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
       return { chess: new Chess(state.fen), lastMove: state.lastMove };
     }
     return replayToPly(state.history, viewPly);
-  }
-
-  function renderPlayers() {
-    const topEl = container.querySelector('#chTopPlayer');
-    const botEl = container.querySelector('#chBottomPlayer');
-    if (!topEl || !botEl) return;
-
-    if (screen === 'pregame' || !state) {
-      const tm = getTimeMeta(timePref);
-      const previewClock = tm.baseMs > 0 ? formatClock(tm.baseMs) : '';
-      const opp = selectedOpponent;
-
-      topEl.className = 'ch-player';
-      topEl.innerHTML = `
-        <div class="ch-player-l">
-          ${opp ? avatarHtml(opp) : `<div class="ch-avatar ch-avatar-anon">${ICONS.users}</div>`}
-          <div class="ch-player-meta">
-            <div class="ch-name-row">
-              <strong>${opp ? escapeHtml(opp.username) : 'Oponente'}</strong>
-              ${opp ? `<span class="ch-elo">(${opp.elo ?? 1000})</span>` : ''}
-            </div>
-          </div>
-        </div>
-        ${previewClock ? `<div class="ch-clock">${previewClock}</div>` : ''}
-      `;
-
-      const me = allPlayers.find((p) => p.id === user.id);
-      botEl.className = 'ch-player';
-      botEl.innerHTML = `
-        <div class="ch-player-l">
-          ${avatarHtml(user)}
-          <div class="ch-player-meta">
-            <div class="ch-name-row">
-              <strong>${escapeHtml(user.username)}</strong>
-              ${me ? `<span class="ch-elo">(${me.elo ?? 1000})</span>` : ''}
-            </div>
-          </div>
-        </div>
-        ${previewClock ? `<div class="ch-clock">${previewClock}</div>` : ''}
-      `;
-      return;
-    }
-
-    const pos = getDisplayedPosition();
-    const mat = computeMaterial(pos.chess);
-    const topColor = flipped ? 'w' : 'b';
-    const botColor = flipped ? 'b' : 'w';
-
-    function paint(el, color) {
-      const p = color === 'w' ? state.white : state.black;
-      const active = state.status === 'playing' && state.turn === color;
-      const clockMs = getClockMs(color);
-      const captured = color === 'w' ? mat.byW : mat.byB;
-      const adv = color === 'w' ? mat.diff : -mat.diff;
-      const eloCh = p && state.eloChanges?.[p.userId];
-      const deltaHtml = eloCh
-        ? `<span class="ch-delta ${eloCh.delta >= 0 ? 'pos' : 'neg'}">${eloCh.delta >= 0 ? '+' : ''}${eloCh.delta}</span>`
-        : '';
-
-      el.className = `ch-player ${active ? 'turn' : ''}`;
-      el.innerHTML = `
-        <div class="ch-player-l">
-          ${avatarHtml(p, color === 'w' ? 'B' : 'N')}
-          <div class="ch-player-meta">
-            <div class="ch-name-row">
-              <strong>${p ? escapeHtml(p.username) : 'Esperando...'}</strong>
-              ${p ? `<span class="ch-elo">(${p.elo})${deltaHtml}</span>` : ''}
-              ${p && !p.connected ? `<span class="ch-off">off</span>` : ''}
-            </div>
-            <div class="ch-caps">
-              ${captured.map((t) => `<span class="ch-mini">${getPieceSvg(color === 'w' ? 'b' : 'w', t)}</span>`).join('')}
-              ${adv > 0 ? `<span class="ch-adv">+${adv}</span>` : ''}
-            </div>
-          </div>
-        </div>
-        ${clockMs !== null ? `<div class="ch-clock ${active ? 'on' : ''} ${clockMs < 15_000 ? 'low' : ''}" data-clk="${color}">${formatClock(clockMs)}</div>` : ''}
-      `;
-    }
-
-    paint(topEl, topColor);
-    paint(botEl, botColor);
   }
 
   function renderBoard() {
@@ -410,14 +381,12 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
 
     let inner = '';
 
-    // Highlight rings (right-click single square)
     for (const [sq, colorKey] of highlights.entries()) {
       const pt = sqToCoords(sq, isFlipped);
       const col = ARROW_COLORS[colorKey] || ARROW_COLORS.green;
       inner += `<circle cx="${pt.x}" cy="${pt.y}" r="5.3" fill="none" stroke="${col}" stroke-width="0.95" />`;
     }
 
-    // Drawn arrows (+ live preview while dragging)
     const list = rightDrag && rightDrag.from !== rightDrag.to ? [...arrows, rightDrag] : arrows;
     for (const a of list) {
       const p1 = sqToCoords(a.from, isFlipped);
@@ -462,15 +431,16 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
   }
 
   /* ====================
-     ESTADO 1: PRE-PARTIDA (3 SUBPESTAÑAS)
+     ESTADO 1: PRE-PARTIDA (2 PESTAÑAS: INVITAR + HISTORIAL)
      ==================== */
 
   function renderPreSide() {
     const side = container.querySelector('#chSide');
     if (!side) return;
+    side.className = 'ch-side';
 
     side.innerHTML = `
-      <div class="ch-pre-tabs">
+      <div class="ch-pre-tabs cols-2">
         <button type="button" class="${preTab === 'invite' ? 'active' : ''}" data-ptab="invite">
           <span class="ch-ic">${ICONS.plusSquare}</span>
           <span>Invitar</span>
@@ -478,10 +448,6 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
         <button type="button" class="${preTab === 'history' ? 'active' : ''}" data-ptab="history">
           <span class="ch-ic">${ICONS.history}</span>
           <span>Historial</span>
-        </button>
-        <button type="button" class="${preTab === 'players' ? 'active' : ''}" data-ptab="players">
-          <span class="ch-ic">${ICONS.users}</span>
-          <span>Jugadores</span>
         </button>
       </div>
       <div class="ch-pre-body" id="chPreBody"></div>
@@ -492,13 +458,84 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
         preTab = btn.dataset.ptab;
         renderPreSide();
         if (preTab === 'history') fetchHistory();
-        if (preTab === 'players') fetchPlayers();
+        if (preTab === 'invite') fetchPlayers();
       };
     });
 
     if (preTab === 'invite') renderPreInvite();
-    else if (preTab === 'history') renderPreHistory();
-    else renderPrePlayers();
+    else renderPreHistory();
+  }
+
+  function buildPlayersMap() {
+    const onlineIds = new Set(users.map((u) => u.id));
+    const map = new Map();
+    for (const p of allPlayers) {
+      if (p.bot || String(p.id || '').startsWith('bot_')) continue;
+      map.set(p.id, { ...p, online: onlineIds.has(p.id) });
+    }
+    for (const u of users) {
+      if (u.bot || String(u.id || '').startsWith('bot_')) continue;
+      if (!map.has(u.id)) {
+        map.set(u.id, { id: u.id, username: u.username, avatar: u.avatar || null, elo: 1000, online: true });
+      } else {
+        const cur = map.get(u.id);
+        cur.online = true;
+        cur.username = u.username || cur.username;
+        cur.avatar = u.avatar ?? cur.avatar;
+      }
+    }
+    return map;
+  }
+
+  function renderPrePlayersList() {
+    const el = container.querySelector('#chPrePlayers');
+    if (!el) return;
+
+    const map = buildPlayersMap();
+    const list = Array.from(map.values())
+      .filter((p) => p.id !== user.id)
+      .sort((a, b) => {
+        if (a.online !== b.online) return a.online ? -1 : 1;
+        return a.username.localeCompare(b.username);
+      });
+
+    if (!list.length) {
+      el.innerHTML = `<div class="ch-empty-center">No hay más jugadores en el servidor todavía.</div>`;
+      return;
+    }
+
+    el.innerHTML = list
+      .map((p) => {
+        const isSel = selectedOpponent?.id === p.id;
+        return `
+          <button
+            type="button"
+            class="ch-inv-player ${isSel ? 'selected' : ''} ${p.online ? '' : 'offline'}"
+            data-pick="${escapeHtml(p.id)}"
+            ${p.online ? '' : 'disabled'}
+            title="${p.online ? 'Seleccionar para retar' : 'Desconectado'}"
+          >
+            <div class="ch-row-user">
+              ${avatarHtml(p)}
+              <span class="ch-pname">${escapeHtml(p.username)}</span>
+              <span class="ch-dim">(${p.elo ?? 1000})</span>
+            </div>
+            <span class="ch-status-dot ${p.online ? 'on' : 'off'}"></span>
+          </button>
+        `;
+      })
+      .join('');
+
+    el.querySelectorAll('[data-pick]').forEach((btn) => {
+      btn.onclick = () => {
+        const p = map.get(btn.dataset.pick);
+        if (!p || !p.online) return;
+        selectedOpponent = selectedOpponent?.id === p.id ? null : p;
+        renderPrePlayersList();
+        const cta = container.querySelector('#btnCreate');
+        if (cta) cta.textContent = selectedOpponent ? `Retar a ${selectedOpponent.username}` : 'Crear partida';
+      };
+    });
   }
 
   function renderPreInvite() {
@@ -508,10 +545,9 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     const myOpen = tables.find(
       (t) => t.status !== 'finished' && (t.white?.userId === user.id || t.black?.userId === user.id)
     );
-    const tm = getTimeMeta(timePref);
 
     body.innerHTML = `
-      <div class="ch-pre-pad">
+      <div class="ch-pre-invite-layout">
         ${myOpen ? `
           <button class="ch-resume" id="btnResume">
             <span>${myOpen.status === 'waiting' ? 'Mesa esperando rival' : 'Partida en curso'}</span>
@@ -519,65 +555,33 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
           </button>
         ` : ''}
 
-        ${selectedOpponent ? `
-          <div class="ch-selected-opp">
-            <div class="ch-opp-head">
-              <span class="ch-ic sm">${ICONS.handshake}</span>
-              <span>Jugar contra</span>
-              <button type="button" class="ch-icon-btn xs" id="btnClearOpp" title="Quitar rival">${ICONS.x}</button>
-            </div>
-            <div class="ch-opp-card">
-              ${avatarHtml(selectedOpponent)}
-              <div>
-                <strong>${escapeHtml(selectedOpponent.username)}</strong>
-                <span class="ch-dim">(${selectedOpponent.elo ?? 1000})</span>
+        <div class="ch-pre-players-section">
+          <div class="ch-section-head">
+            <span class="ch-label">Jugadores</span>
+          </div>
+          <div class="ch-inv-players-list" id="chPrePlayers"></div>
+        </div>
+
+        <div class="ch-open-tables-slot" id="chOpenTablesSlot"></div>
+
+        <div class="ch-pre-controls-bottom">
+          ${TIME_GROUPS.map((g) => `
+            <div class="ch-tc-group">
+              <div class="ch-tc-ghead">
+                <span class="ch-ic xs tc-${g.category}">${g.icon}</span>
+                <span>${g.title}</span>
+              </div>
+              <div class="ch-tc-grid">
+                ${g.options.map((o) => `
+                  <button type="button" data-time="${o.key}" class="${o.key === timePref ? 'active' : ''}">${o.label}</button>
+                `).join('')}
               </div>
             </div>
-          </div>
-        ` : ''}
+          `).join('')}
 
-        <div class="ch-group">
-          <span class="ch-label">Control de tiempo</span>
-          <button type="button" class="ch-tc-toggle" id="btnTcToggle">
-            <span class="ch-tc-left">
-              <span class="ch-ic tc-${tm.category}">${tm.icon}</span>
-              <strong>${escapeHtml(tm.label)} (${escapeHtml(tm.groupTitle)})</strong>
-            </span>
-            <span class="ch-ic sm ${timeOpen ? 'rot' : ''}">${ICONS.chevronDown}</span>
+          <button class="ch-cta" id="btnCreate">
+            ${selectedOpponent ? `Retar a ${escapeHtml(selectedOpponent.username)}` : 'Crear partida'}
           </button>
-          <div class="ch-tc-drawer ${timeOpen ? '' : 'hidden'}" id="chTcDrawer">
-            ${TIME_GROUPS.map((g) => `
-              <div class="ch-tc-group">
-                <div class="ch-tc-ghead">
-                  <span class="ch-ic xs tc-${g.category}">${g.icon}</span>
-                  <span>${g.title}</span>
-                </div>
-                <div class="ch-tc-grid">
-                  ${g.options.map((o) => `
-                    <button type="button" data-time="${o.key}" class="${o.key === timePref ? 'active' : ''}">${o.label}</button>
-                  `).join('')}
-                </div>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-
-        <div class="ch-color-row">
-          <span class="ch-label">Juego con</span>
-          <div class="ch-color-btns" id="colorPills">
-            <button type="button" data-color="w" class="${colorPref === 'w' ? 'active' : ''}" title="Blancas">${ICONS.kingWhite}</button>
-            <button type="button" data-color="random" class="${colorPref === 'random' ? 'active' : ''}" title="Aleatorio">${ICONS.kingRandom}</button>
-            <button type="button" data-color="b" class="${colorPref === 'b' ? 'active' : ''}" title="Negras">${ICONS.kingBlack}</button>
-          </div>
-        </div>
-
-        <button class="ch-cta" id="btnCreate">
-          ${selectedOpponent ? 'Enviar desafío' : 'Crear partida'}
-        </button>
-
-        <div class="ch-section ch-open-tables">
-          <span class="ch-label">Partidas activas</span>
-          <div class="ch-list" id="tablesList"></div>
         </div>
       </div>
     `;
@@ -585,81 +589,63 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     const resumeBtn = body.querySelector('#btnResume');
     if (resumeBtn && myOpen) resumeBtn.onclick = () => joinTable(myOpen.id, false);
 
-    const clearOpp = body.querySelector('#btnClearOpp');
-    if (clearOpp) {
-      clearOpp.onclick = () => {
-        selectedOpponent = null;
-        renderPreInvite();
-        renderPlayers();
-      };
-    }
-
-    body.querySelector('#btnTcToggle').onclick = () => {
-      timeOpen = !timeOpen;
-      renderPreInvite();
-    };
-
     body.querySelectorAll('[data-time]').forEach((b) => {
       b.onclick = () => {
         timePref = b.dataset.time;
-        timeOpen = false;
-        renderPreInvite();
-        renderPlayers();
-      };
-    });
-
-    body.querySelectorAll('#colorPills button').forEach((b) => {
-      b.onclick = () => {
-        colorPref = b.dataset.color;
-        body.querySelectorAll('#colorPills button').forEach((x) => x.classList.toggle('active', x === b));
+        body.querySelectorAll('[data-time]').forEach((x) => x.classList.toggle('active', x === b));
       };
     });
 
     body.querySelector('#btnCreate').onclick = () => {
-      if (selectedOpponent) {
-        challengeUser(selectedOpponent.id);
-      } else {
-        createAndEnter();
-      }
+      if (selectedOpponent) challengeUser(selectedOpponent.id);
+      else createAndEnter();
     };
 
+    renderPrePlayersList();
     renderTablesList();
   }
 
   function renderTablesList() {
-    const el = container.querySelector('#tablesList');
-    if (!el) return;
+    const slot = container.querySelector('#chOpenTablesSlot');
+    if (!slot) return;
     if (!tables.length) {
-      el.innerHTML = `<div class="ch-empty">Sin partidas abiertas ahora.</div>`;
+      slot.innerHTML = '';
       return;
     }
-    el.innerHTML = tables
-      .map((t) => {
-        const w = t.white ? escapeHtml(t.white.username) : 'Libre';
-        const b = t.black ? escapeHtml(t.black.username) : 'Libre';
-        const status =
-          t.status === 'waiting' ? 'Esperando' :
-          t.status === 'playing' ? `En juego · ${t.moves}` :
-          'Finalizada';
-        return `
-          <div class="ch-row compact">
-            <div class="ch-row-meta">
-              <strong>${w} <span class="ch-dim">vs</span> ${b}</strong>
-              <span class="ch-dim">${escapeHtml(t.timeControl.shortLabel || t.timeControl.label)} · ${status}</span>
-            </div>
-            <div class="ch-row-btns">
-              ${t.status === 'waiting' ? `<button class="ch-mini-btn accent" data-join="${t.id}">Unirse</button>` : ''}
-              <button class="ch-mini-btn" data-watch="${t.id}">${t.status === 'waiting' ? 'Ver' : 'Entrar'}</button>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
+    slot.innerHTML = `
+      <div class="ch-open-tables">
+        <span class="ch-label">Partidas activas</span>
+        <div class="ch-list">
+          ${tables
+            .map((t) => {
+              const w = t.white ? escapeHtml(t.white.username) : 'Libre';
+              const b = t.black ? escapeHtml(t.black.username) : 'Libre';
+              const status =
+                t.status === 'waiting' ? 'Esperando' :
+                t.status === 'playing' ? `En juego · ${t.moves}` :
+                'Finalizada';
+              return `
+                <div class="ch-row compact">
+                  <div class="ch-row-meta">
+                    <strong>${w} <span class="ch-dim">vs</span> ${b}</strong>
+                    <span class="ch-dim">${escapeHtml(t.timeControl.shortLabel || t.timeControl.label)} · ${status}</span>
+                  </div>
+                  <div class="ch-row-btns">
+                    ${t.status === 'waiting' ? `<button class="ch-mini-btn accent" data-join="${t.id}">Unirse</button>` : ''}
+                    <button class="ch-mini-btn" data-watch="${t.id}">${t.status === 'waiting' ? 'Ver' : 'Entrar'}</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    `;
 
-    el.querySelectorAll('[data-join]').forEach((b) => {
+    slot.querySelectorAll('[data-join]').forEach((b) => {
       b.onclick = () => joinTable(b.dataset.join, false);
     });
-    el.querySelectorAll('[data-watch]').forEach((b) => {
+    slot.querySelectorAll('[data-watch]').forEach((b) => {
       b.onclick = () => joinTable(b.dataset.watch, true);
     });
   }
@@ -717,95 +703,6 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     };
   }
 
-  function renderPrePlayers() {
-    const body = container.querySelector('#chPreBody');
-    if (!body) return;
-
-    const onlineIds = new Set(users.map((u) => u.id));
-    const map = new Map();
-    for (const p of allPlayers) {
-      if (p.bot || String(p.id || '').startsWith('bot_')) continue;
-      map.set(p.id, { ...p, online: onlineIds.has(p.id) });
-    }
-    for (const u of users) {
-      if (u.bot || String(u.id || '').startsWith('bot_')) continue;
-      if (!map.has(u.id)) {
-        map.set(u.id, { id: u.id, username: u.username, avatar: u.avatar || null, elo: 1000, online: true });
-      } else {
-        const cur = map.get(u.id);
-        cur.online = true;
-        cur.username = u.username || cur.username;
-        cur.avatar = u.avatar ?? cur.avatar;
-      }
-    }
-
-    const q = playersSearch.trim().toLowerCase();
-    const list = Array.from(map.values()).filter(
-      (p) => !q || p.username.toLowerCase().includes(q)
-    );
-    const connected = list.filter((p) => p.online).sort((a, b) => a.username.localeCompare(b.username));
-    const disconnected = list.filter((p) => !p.online).sort((a, b) => a.username.localeCompare(b.username));
-
-    const playerRow = (p, isOnline) => `
-      <div class="ch-player-row ${isOnline ? '' : 'offline'}">
-        <div class="ch-row-user">
-          <div class="ch-av-wrap">
-            ${avatarHtml(p)}
-            <span class="ch-dot-status ${isOnline ? 'on' : 'off'}"></span>
-          </div>
-          <div class="ch-player-info">
-            <span class="ch-pname">${escapeHtml(p.username)}</span>
-            <span class="ch-dim">(${p.elo ?? 1000})</span>
-          </div>
-        </div>
-        ${isOnline && p.id !== user.id
-          ? `<button type="button" class="ch-mini-btn accent" data-chal="${escapeHtml(p.id)}">Invitar</button>`
-          : ''}
-      </div>
-    `;
-
-    body.innerHTML = `
-      <div class="ch-search-box">
-        <span class="ch-ic sm">${ICONS.search}</span>
-        <input id="chPlaySearch" placeholder="Buscar por nombre de usuario" value="${escapeHtml(playersSearch)}" autocomplete="off" />
-      </div>
-      <div class="ch-scroll-list">
-        <div class="ch-group-label">Conectados (${connected.length})</div>
-        ${connected.length
-          ? connected.map((p) => playerRow(p, true)).join('')
-          : `<div class="ch-empty pad">Nadie conectado.</div>`}
-
-        <div class="ch-group-label" style="margin-top:10px;">Desconectados (${disconnected.length})</div>
-        ${disconnected.length
-          ? disconnected.map((p) => playerRow(p, false)).join('')
-          : `<div class="ch-empty pad">No hay jugadores desconectados.</div>`}
-      </div>
-    `;
-
-    const inp = body.querySelector('#chPlaySearch');
-    inp.oninput = () => {
-      playersSearch = inp.value;
-      const pos = inp.selectionStart;
-      renderPrePlayers();
-      const next = container.querySelector('#chPlaySearch');
-      if (next) {
-        next.focus();
-        next.setSelectionRange(pos, pos);
-      }
-    };
-
-    body.querySelectorAll('[data-chal]').forEach((btn) => {
-      btn.onclick = () => {
-        const p = map.get(btn.dataset.chal);
-        if (!p) return;
-        selectedOpponent = p;
-        preTab = 'invite';
-        renderPreSide();
-        renderPlayers();
-      };
-    });
-  }
-
   function enterPregame(refresh = true) {
     screen = 'pregame';
     activeTableId = null;
@@ -824,7 +721,6 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
 
     renderPreSide();
     renderBoard();
-    renderPlayers();
 
     if (refresh) {
       socket.emit('chess:list', null, (res) => {
@@ -851,14 +747,13 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     socket.emit('players:list', null, (res) => {
       if (res?.ok) {
         allPlayers = res.players || [];
-        if (screen === 'pregame' && preTab === 'players') renderPrePlayers();
-        if (screen === 'pregame') renderPlayers();
+        if (screen === 'pregame' && preTab === 'invite') renderPrePlayersList();
       }
     });
   }
 
   function createAndEnter(onCreated) {
-    socket.emit('chess:create', { timeControlKey: timePref, colorPref }, (res) => {
+    socket.emit('chess:create', { timeControlKey: timePref, colorPref: 'random' }, (res) => {
       if (!res?.ok) return;
       enterGame(res.state);
       onCreated?.(res.tableId);
@@ -881,62 +776,58 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
   }
 
   /* ====================
-     ESTADO 2: PARTIDA
+     ESTADO 2: PARTIDA (RIVAL ARRIBA + PANEL MEDIO + TÚ ABAJO)
      ==================== */
 
   function mountGameSide() {
     const side = container.querySelector('#chSide');
     if (!side) return;
+    side.className = 'ch-side in-game';
 
     side.innerHTML = `
-      <div class="ch-side-head">
-        <button class="ch-icon-btn" id="btnBack" title="Volver">${ICONS.arrowLeft}</button>
-        <span class="ch-status" id="chStatus"></span>
-        <div class="ch-head-tools">
-          <select id="chTheme" class="ch-select" title="Tema">
-            <option value="classic">Verde</option>
-            <option value="wood">Madera</option>
-            <option value="noir">Noir</option>
-          </select>
-          <button class="ch-icon-btn" id="btnFlip" title="Girar tablero">${ICONS.flip}</button>
-          <button class="ch-icon-btn" id="btnMute" title="Sonido">${sounds.isMuted() ? ICONS.volumeOff : ICONS.volumeOn}</button>
+      <div class="ch-side-player" id="chTopPlayer"></div>
+
+      <div class="ch-mid-card">
+        <div class="ch-side-head">
+          <button class="ch-icon-btn" id="btnBack" title="Volver">${ICONS.arrowLeft}</button>
+          <span class="ch-status" id="chStatus"></span>
+          <div class="ch-head-tools">
+            <select id="chTheme" class="ch-select" title="Tema">
+              <option value="classic">Verde</option>
+              <option value="wood">Madera</option>
+              <option value="noir">Noir</option>
+            </select>
+            <button class="ch-icon-btn" id="btnFlip" title="Girar tablero">${ICONS.flip}</button>
+            <button class="ch-icon-btn" id="btnMute" title="Sonido">${sounds.isMuted() ? ICONS.volumeOff : ICONS.volumeOn}</button>
+          </div>
         </div>
-      </div>
 
-      <div class="ch-wait-invite hidden" id="chWaitInvite"></div>
+        <div class="ch-wait-invite hidden" id="chWaitInvite"></div>
 
-      <div class="ch-draw-bar hidden" id="chDrawBar">
-        <span>Ofrecen tablas</span>
-        <div>
-          <button class="ch-mini-btn accent" id="btnDrawYes">Aceptar</button>
-          <button class="ch-mini-btn" id="btnDrawNo">No</button>
+        <div class="ch-draw-bar hidden" id="chDrawBar">
+          <span>Ofrecen tablas</span>
+          <div>
+            <button class="ch-mini-btn accent" id="btnDrawYes">Aceptar</button>
+            <button class="ch-mini-btn" id="btnDrawNo">No</button>
+          </div>
         </div>
-      </div>
 
-      <div class="ch-tabs">
-        <button class="${sideTab === 'moves' ? 'active' : ''}" data-stab="moves">Jugadas</button>
-        <button class="${sideTab === 'chat' ? 'active' : ''}" data-stab="chat">Chat</button>
-      </div>
+        <div class="ch-moves-head">Jugadas</div>
 
-      <div class="ch-panel-body ${sideTab !== 'moves' ? 'hidden' : ''}" id="chTabMoves">
-        <div class="ch-moves" id="chMoves"></div>
-        <div class="ch-nav">
-          <button id="navFirst" title="Inicio">${ICONS.chevronsLeft}</button>
-          <button id="navPrev" title="Anterior">${ICONS.chevronLeft}</button>
-          <button id="navNext" title="Siguiente">${ICONS.chevronRight}</button>
-          <button id="navLast" title="En vivo">${ICONS.chevronsRight}</button>
+        <div class="ch-panel-body" id="chTabMoves">
+          <div class="ch-moves" id="chMoves"></div>
+          <div class="ch-nav">
+            <button id="navFirst" title="Inicio">${ICONS.chevronsLeft}</button>
+            <button id="navPrev" title="Anterior">${ICONS.chevronLeft}</button>
+            <button id="navNext" title="Siguiente">${ICONS.chevronRight}</button>
+            <button id="navLast" title="En vivo">${ICONS.chevronsRight}</button>
+          </div>
         </div>
+
+        <div class="ch-controls" id="chControls"></div>
       </div>
 
-      <div class="ch-panel-body ${sideTab !== 'chat' ? 'hidden' : ''}" id="chTabChat">
-        <div class="ch-chat" id="chChat"></div>
-        <form class="ch-chat-form" id="chChatForm">
-          <input id="chChatInput" maxlength="200" placeholder="Mensaje..." autocomplete="off" />
-          <button class="ch-icon-btn accent" type="submit" title="Enviar">${ICONS.send}</button>
-        </form>
-      </div>
-
-      <div class="ch-controls" id="chControls"></div>
+      <div class="ch-side-player" id="chBottomPlayer"></div>
     `;
 
     const root = container.querySelector('#chGameRoot');
@@ -956,42 +847,68 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
       flipped = !flipped;
       flippedManual = true;
       renderBoard();
-      renderPlayers();
+      renderSidePlayers();
     };
 
     side.querySelector('#btnMute').onclick = (e) => {
       e.currentTarget.innerHTML = sounds.toggleMute() ? ICONS.volumeOff : ICONS.volumeOn;
     };
 
-    side.querySelectorAll('[data-stab]').forEach((b) => {
-      b.onclick = () => {
-        sideTab = b.dataset.stab;
-        side.querySelectorAll('[data-stab]').forEach((x) => x.classList.toggle('active', x === b));
-        side.querySelector('#chTabMoves').classList.toggle('hidden', sideTab !== 'moves');
-        side.querySelector('#chTabChat').classList.toggle('hidden', sideTab !== 'chat');
-        if (sideTab === 'chat') {
-          const c = side.querySelector('#chChat');
-          c.scrollTop = c.scrollHeight;
-        }
-      };
-    });
-
     side.querySelector('#btnDrawYes').onclick = () => socket.emit('chess:draw_response', { accept: true });
     side.querySelector('#btnDrawNo').onclick = () => socket.emit('chess:draw_response', { accept: false });
-
-    side.querySelector('#chChatForm').onsubmit = (e) => {
-      e.preventDefault();
-      const inp = side.querySelector('#chChatInput');
-      const text = inp.value.trim();
-      if (!text) return;
-      socket.emit('chess:chat', { text });
-      inp.value = '';
-    };
 
     side.querySelector('#navFirst').onclick = () => setPly(0);
     side.querySelector('#navPrev').onclick = () => setPly(Math.max(0, currentPly() - 1));
     side.querySelector('#navNext').onclick = () => setPly(Math.min(state.history.length, currentPly() + 1));
     side.querySelector('#navLast').onclick = () => setPly(null);
+  }
+
+  function renderSidePlayers() {
+    if (screen !== 'game' || !state) return;
+    const topEl = container.querySelector('#chTopPlayer');
+    const botEl = container.querySelector('#chBottomPlayer');
+    if (!topEl || !botEl) return;
+
+    const pos = getDisplayedPosition();
+    const mat = computeMaterial(pos.chess);
+    const topColor = flipped ? 'w' : 'b';
+    const botColor = flipped ? 'b' : 'w';
+
+    function paint(el, color) {
+      const p = color === 'w' ? state.white : state.black;
+      const active = state.status === 'playing' && state.turn === color;
+      const clockMs = getClockMs(color);
+      const capturedCounts = color === 'w' ? mat.byW : mat.byB;
+      const capturedColor = color === 'w' ? 'b' : 'w';
+      const adv = color === 'w' ? mat.diff : -mat.diff;
+      const eloCh = p && state.eloChanges?.[p.userId];
+      const deltaHtml = eloCh
+        ? `<span class="ch-delta ${eloCh.delta >= 0 ? 'pos' : 'neg'}">${eloCh.delta >= 0 ? '+' : ''}${eloCh.delta}</span>`
+        : '';
+      const spriteHtml = capturedSpriteHtml(capturedColor, capturedCounts);
+
+      el.className = `ch-side-player ${active ? 'turn' : ''}`;
+      el.innerHTML = `
+        <div class="ch-player-l">
+          ${avatarHtml(p, color === 'w' ? 'B' : 'N')}
+          <div class="ch-player-meta">
+            <div class="ch-name-row">
+              <strong>${p ? escapeHtml(p.username) : 'Esperando...'}</strong>
+              ${p ? `<span class="ch-elo">(${p.elo})${deltaHtml}</span>` : ''}
+              ${p && !p.connected ? `<span class="ch-off">off</span>` : ''}
+            </div>
+            <div class="ch-caps">
+              ${spriteHtml ? `<span class="ch-cap-group">${spriteHtml}</span>` : ''}
+              ${adv > 0 ? `<span class="ch-adv">+${adv}</span>` : ''}
+            </div>
+          </div>
+        </div>
+        ${clockMs !== null ? `<div class="ch-clock ${active ? 'on' : ''} ${clockMs < 15_000 ? 'low' : ''}" data-clk="${color}">${formatClock(clockMs)}</div>` : ''}
+      `;
+    }
+
+    paint(topEl, topColor);
+    paint(botEl, botColor);
   }
 
   function leaveToPregame() {
@@ -1015,7 +932,6 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     legalTargets = [];
     pendingPromo = null;
     resultDismissed = false;
-    sideTab = 'moves';
     clearAnnotations();
 
     mountGameSide();
@@ -1035,7 +951,7 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     clearAnnotations();
     viewPly = ply === null || ply >= state.history.length ? null : ply;
     renderBoard();
-    renderPlayers();
+    renderSidePlayers();
     renderMoves();
   }
 
@@ -1135,16 +1051,6 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
 
     renderMoves();
 
-    const chatEl = container.querySelector('#chChat');
-    chatEl.innerHTML = state.chat
-      .map((m) =>
-        m.system
-          ? `<div class="ch-msg sys">${escapeHtml(m.text)}</div>`
-          : `<div class="ch-msg"><strong>${escapeHtml(m.user)}:</strong> ${escapeHtml(m.text)}</div>`
-      )
-      .join('');
-    if (sideTab === 'chat') chatEl.scrollTop = chatEl.scrollHeight;
-
     const controls = container.querySelector('#chControls');
     if (c && state.status === 'playing') {
       controls.innerHTML = `
@@ -1221,7 +1127,7 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
 
   function renderGameAll() {
     renderBoard();
-    renderPlayers();
+    renderSidePlayers();
     renderSide();
   }
 
@@ -1287,7 +1193,6 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     if (!sqEl) return;
     const sq = sqEl.dataset.sq;
 
-    // Click derecho -> dibujar flechas o resaltar casilla
     if (e.button === 2) {
       e.preventDefault();
       rightDrag = { from: sq, to: sq, color: getArrowColorKey(e) };
@@ -1297,7 +1202,6 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
 
     if (e.button !== 0 && e.pointerType === 'mouse') return;
 
-    // Click izquierdo limpia flechas y marcas
     clearAnnotations();
 
     if (screen !== 'game' || !isMyTurn()) return;
@@ -1363,15 +1267,12 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
       const finalSq = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-sq]')?.dataset.sq || to;
       rightDrag = null;
       if (finalSq === from) {
-        // Toggle highlight ring on single square
         if (highlights.get(from) === color) highlights.delete(from);
         else highlights.set(from, color);
       } else {
-        // Toggle arrow
         const idx = arrows.findIndex((a) => a.from === from && a.to === finalSq && a.color === color);
         if (idx >= 0) arrows.splice(idx, 1);
         else {
-          // Replace arrow with same from/to if different color
           const sameIdx = arrows.findIndex((a) => a.from === from && a.to === finalSq);
           if (sameIdx >= 0) arrows.splice(sameIdx, 1);
           arrows.push({ from, to: finalSq, color });
@@ -1424,8 +1325,7 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
   }
 
   function onHistoryUpdated() {
-    if (screen === 'pregame' && preTab === 'history') fetchHistory();
-    else fetchHistory();
+    fetchHistory();
   }
 
   function onState(newState) {
@@ -1472,7 +1372,7 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
   return {
     onPresence(list) {
       users = (list || []).filter((u) => !u.bot && !String(u.id || '').startsWith('bot_'));
-      if (screen === 'pregame' && preTab === 'players') renderPrePlayers();
+      if (screen === 'pregame' && preTab === 'invite') renderPrePlayersList();
       if (screen === 'game') renderWaitInvite();
     },
     destroy() {

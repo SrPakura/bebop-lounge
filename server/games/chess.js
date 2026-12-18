@@ -253,8 +253,8 @@ export function registerChess(socket, ctx) {
 
     leaveTable(socket, meta.user, true);
 
-    const tc = TIME_CONTROLS[timeControlKey] || TIME_CONTROLS.blitz5;
-    const pref = ['w', 'b', 'random'].includes(colorPref) ? colorPref : 'random';
+    const tc = TIME_CONTROLS[timeControlKey] || TIME_CONTROLS.rapid10;
+    const pref = 'random';
     const id = randomUUID().slice(0, 8);
     const now = Date.now();
 

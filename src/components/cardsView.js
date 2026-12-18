@@ -1,29 +1,72 @@
-const SUIT_SYMBOL = { s: '♠', h: '♥', d: '♦', c: '♣' };
+const SUIT_SVG = {
+  s: `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.2C9.5 6.3 4 10 4 14.3a4.3 4.3 0 0 0 6.8 3.5c-.4 1.7-1.1 3-2 4h6.4c-.9-1-1.6-2.3-2-4A4.3 4.3 0 0 0 20 14.3c0-4.3-5.5-8-8-12.1Z"/></svg>`,
+  h: `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 20.8s-8-4.9-8-11.2A4.8 4.8 0 0 1 12 6.2a4.8 4.8 0 0 1 8 3.4c0 6.3-8 11.2-8 11.2Z"/></svg>`,
+  d: `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5 4.2 12 12 21.5 19.8 12 12 2.5Z"/></svg>`,
+  c: `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.8a4 4 0 0 0-3.1 6.5A4 4 0 1 0 10.6 17c-.4 1.6-1 3-1.8 4.2h6.4c-.8-1.2-1.4-2.6-1.8-4.2a4 4 0 1 0 1.7-7.7A4 4 0 0 0 12 2.8Z"/></svg>`,
+};
+
 const SUIT_COLOR = { s: 'blk', h: 'red', d: 'red', c: 'blk' };
 
 export function displayRank(r) {
   return r === 'T' ? '10' : r;
 }
 
-export function renderCard(card, { small = false } = {}) {
+export function renderCard(card, { small = false, dealDelay = null, animate = false } = {}) {
   const sizeCls = small ? 'sm' : '';
+  const animCls = animate ? 'is-dealt' : '';
+  const delayStyle = animate && dealDelay !== null ? `style="animation-delay:${dealDelay}ms"` : '';
+
   if (!card) {
-    return `<div class="pcard back ${sizeCls}" aria-label="Carta oculta"><div class="pcard-pattern"></div></div>`;
+    return `<div class="pcard back ${sizeCls} ${animCls}" ${delayStyle} aria-label="Carta oculta"><div class="pcard-pattern"></div></div>`;
   }
+
   const rank = displayRank(card.r);
-  const sym = SUIT_SYMBOL[card.s] || '?';
+  const svg = SUIT_SVG[card.s] || '';
   const col = SUIT_COLOR[card.s] || 'blk';
   const isFace = ['J', 'Q', 'K', 'A'].includes(card.r);
+  const isTen = card.r === 'T';
 
   return `
-    <div class="pcard front ${col} ${sizeCls}">
-      <span class="pcard-corner top"><b>${rank}</b><i>${sym}</i></span>
-      <span class="pcard-center ${isFace ? 'face' : ''}">${isFace && card.r !== 'A' ? card.r : sym}</span>
-      <span class="pcard-corner bot"><b>${rank}</b><i>${sym}</i></span>
+    <div class="pcard front ${col} ${sizeCls} ${animCls}" ${delayStyle}>
+      <span class="pcard-corner top">
+        <b class="${isTen ? 'ten' : ''}">${rank}</b>
+        <i>${svg}</i>
+      </span>
+      <span class="pcard-center ${isFace && card.r !== 'A' ? 'face' : 'pip'}">
+        ${isFace && card.r !== 'A' ? card.r : svg}
+      </span>
+      <span class="pcard-corner bot">
+        <b class="${isTen ? 'ten' : ''}">${rank}</b>
+        <i>${svg}</i>
+      </span>
     </div>
   `;
 }
 
 export function renderHand(cards, opts = {}) {
-  return `<div class="phand ${opts.small ? 'sm' : ''}">${cards.map((c) => renderCard(c, opts)).join('')}</div>`;
+  const fanCls = opts.fan ? 'fan' : '';
+  const animateFrom = opts.animateFrom ?? null;
+  return `<div class="phand ${opts.small ? 'sm' : ''} ${fanCls}">${cards
+    .map((c, i) => {
+      const shouldAnim = animateFrom !== null ? i >= animateFrom : Boolean(opts.animate);
+      const delay = shouldAnim ? (animateFrom !== null ? (i - animateFrom) * 75 : i * 75) : null;
+      return renderCard(c, { small: opts.small, animate: shouldAnim, dealDelay: delay });
+    })
+    .join('')}</div>`;
+}
+
+export function renderChipStack(amount = 0) {
+  const layers = Math.max(1, Math.min(5, Math.ceil(amount / 120)));
+  const colors = ['#d94255', '#3b82f6', '#eab308', '#22c55e', '#a855f7'];
+  let chips = '';
+  for (let i = 0; i < layers; i++) {
+    const y = 34 - i * 5;
+    const fill = colors[i % colors.length];
+    chips += `
+      <ellipse cx="14" cy="${y + 2}" rx="11" ry="4.6" fill="#1b1d24" opacity="0.45"/>
+      <ellipse cx="14" cy="${y}" rx="11" ry="4.6" fill="${fill}" stroke="#fff" stroke-width="1.5" stroke-dasharray="4 3"/>
+      <ellipse cx="14" cy="${y}" rx="6.5" ry="2.5" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="1"/>
+    `;
+  }
+  return `<svg class="chip-stack-svg" viewBox="0 0 28 42" aria-hidden="true">${chips}</svg>`;
 }

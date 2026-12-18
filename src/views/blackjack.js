@@ -1,4 +1,4 @@
-import { renderHand, renderChipStack } from '../components/cardsView.js';
+import { renderHand, renderChipStack, renderPokerChipSvg } from '../components/cardsView.js';
 import { createDealerCharacter } from '../components/dealerCharacter.js';
 import { sounds } from '../sounds.js';
 import { ICONS } from '../icons.js';
@@ -205,11 +205,12 @@ export function mountBlackjackView({ container, socket, user }) {
                 nextLens.set(key, h.cards.length);
                 const activeHand = isTurn && state.turnHand === hi;
                 const badge = h.result ? HAND_BADGE[h.result] : null;
+                const totalTxt = h.soft && h.total < 21 && h.total >= 12 ? `${h.total - 10}/${h.total}` : `${h.total}`;
                 return `
                   <div class="ov-bj-hand ${activeHand ? 'cur' : ''}">
                     ${renderHand(h.cards, { small: s.hands.length > 1 || !isMe, fan: true, animateFrom: prevLen })}
                     <div class="ov-bj-meta">
-                      <span class="bj-total ${h.isBust ? 'bust' : h.isBlackjack ? 'bj' : ''}">${h.total}</span>
+                      <span class="bj-total ${h.isBust ? 'bust' : h.isBlackjack ? 'bj' : ''}">${totalTxt}</span>
                       <span class="bj-bet">${h.bet} €</span>
                     </div>
                     ${badge ? `<span class="ov-badge ${badge.cls}">${badge.txt}</span>` : ''}
@@ -295,7 +296,7 @@ export function mountBlackjackView({ container, socket, user }) {
 
       dock.innerHTML = `
         <div class="bj-chips">
-          ${CHIP_AMOUNTS.map((amt) => `<button class="pchip-btn c-${amt}" data-add="${amt}" ${s.chips - draftBet < amt ? 'disabled' : ''}>+${amt}</button>`).join('')}
+          ${CHIP_AMOUNTS.map((amt) => `<button class="casino-chip-btn" data-add="${amt}" ${s.chips - draftBet < amt ? 'disabled' : ''} title="Añadir ${amt} €">${renderPokerChipSvg(amt)}</button>`).join('')}
           <button class="pchip-btn" id="bjAllIn">Todo</button>
           <button class="pchip-btn ghost" id="bjClear">Limpiar</button>
         </div>

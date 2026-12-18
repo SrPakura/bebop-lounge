@@ -55,6 +55,33 @@ export function renderHand(cards, opts = {}) {
     .join('')}</div>`;
 }
 
+const CHIP_COLORS = {
+  10: { main: '#2563eb', dark: '#1e40af', notch: '#dbeafe' },
+  25: { main: '#16a34a', dark: '#166534', notch: '#dcfce7' },
+  50: { main: '#dc2626', dark: '#991b1b', notch: '#fee2e2' },
+  100: { main: '#7c3aed', dark: '#5b21b6', notch: '#ede9fe' },
+  250: { main: '#d97706', dark: '#92400e', notch: '#fef3c7' },
+};
+
+export function renderPokerChipSvg(amount) {
+  const pal = CHIP_COLORS[amount] || { main: '#475569', dark: '#1e293b', notch: '#e2e8f0' };
+  let notches = '';
+  for (let i = 0; i < 8; i++) {
+    const deg = i * 45;
+    notches += `<rect x="21" y="1" width="6" height="6" rx="1" fill="${pal.notch}" transform="rotate(${deg} 24 24)"/>`;
+  }
+  return `
+    <svg class="casino-chip-svg" viewBox="0 0 48 48" aria-hidden="true">
+      <circle cx="24" cy="24" r="23" fill="${pal.dark}" />
+      <circle cx="24" cy="24" r="21.5" fill="${pal.main}" />
+      ${notches}
+      <circle cx="24" cy="24" r="15.5" fill="${pal.main}" stroke="${pal.notch}" stroke-width="1.6" stroke-dasharray="3.5 2.5" />
+      <circle cx="24" cy="24" r="13.5" fill="${pal.dark}" opacity="0.28" />
+      <text x="24" y="28.5" text-anchor="middle" fill="#ffffff" font-family="Inter, system-ui, sans-serif" font-weight="900" font-size="${amount >= 100 ? '11.5' : '13'}">${amount}</text>
+    </svg>
+  `;
+}
+
 export function renderChipStack(amount = 0) {
   const layers = Math.max(1, Math.min(5, Math.ceil(amount / 120)));
   const colors = ['#d94255', '#3b82f6', '#eab308', '#22c55e', '#a855f7'];

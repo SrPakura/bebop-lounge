@@ -149,7 +149,11 @@ function scheduleBetCountdown(table) {
   const locked = active.filter((s) => s.betLocked);
   const readyToBet = active.filter((s) => s.chips > 0 || s.betLocked);
 
-  if (!locked.length) return;
+  if (!locked.length) {
+    clearTimer(table);
+    table.roundMessage = active.length ? 'Haz tu apuesta para empezar.' : 'Sitúate en un asiento para empezar.';
+    return;
+  }
 
   // Si todos los jugadores con saldo ya apostaron, repartimos rápido
   if (locked.length >= readyToBet.length) {
@@ -317,9 +321,20 @@ async function resolvePayouts(table) {
 }
 
 function handleLeave(socket, user) {
-  const ref = socketSeat.get(socket.id);
-  if (!ref) return;
+  let ref = socketSeat.get(socket.id);
   socketSeat.delete(socket.id);
+
+  // Fallback si socketSeat se desincronizó pero el usuario sigue sentado
+  if (!ref && user?.id) {
+    for (const [channelId, t] of tables.entries()) {
+      const idx = t.seats.findIndex((seat) => seat?.userId === user.id);
+      if (idx !== -1) {
+        ref = { channelId, seatIdx: idx };
+        break;
+      }
+    }
+  }
+  if (!ref) return;
   socket.leave(`bj:${ref.channelId}`);
 
   const table = tables.get(ref.channelId);
@@ -328,8 +343,9 @@ function handleLeave(socket, user) {
   const s = table.seats[ref.seatIdx];
   if (!s || s.userId !== user?.id) return;
 
-  if (table.phase === 'betting' || !s.hands.length) {
+  if (table.phase === 'betting' || table.phase === 'payout' || !s.hands.length) {
     table.seats[ref.seatIdx] = null;
+    if (table.phase === 'betting') scheduleBetCountdown(table);
   } else {
     s.leaving = true;
     // Si era su turno, se planta automáticamente

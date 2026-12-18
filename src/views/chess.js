@@ -230,6 +230,99 @@ function getArrowColorKey(e) {
   return 'green';
 }
 
+function sqToFR(sq) {
+  return { f: FILES.indexOf(sq[0]), r: Number(sq[1]) - 1 };
+}
+
+function frToSq(f, r) {
+  if (f < 0 || f > 7 || r < 0 || r > 7) return null;
+  return FILES[f] + (r + 1);
+}
+
+/**
+ * Calcula destinos pseudo-legales para premoves (estilo Chess.com/Lichess).
+ */
+function getPremoveTargets(chess, sq, color) {
+  const cell = chess.get(sq);
+  if (!cell || cell.color !== color) return [];
+  const { f, r } = sqToFR(sq);
+  const out = [];
+  const add = (nf, nr, flags = 'n', promotion = false) => {
+    const to = frToSq(nf, nr);
+    if (!to || to === sq) return;
+    if (promotion) {
+      out.push({ from: sq, to, flags, promotion: 'q' });
+    } else {
+      out.push({ from: sq, to, flags });
+    }
+  };
+
+  if (cell.type === 'p') {
+    const dir = color === 'w' ? 1 : -1;
+    const startRank = color === 'w' ? 1 : 6;
+    const promoRank = color === 'w' ? 7 : 0;
+    const nr1 = r + dir;
+    if (nr1 >= 0 && nr1 <= 7) {
+      const isPromo = nr1 === promoRank;
+      add(f, nr1, 'n', isPromo);
+      if (r === startRank) add(f, r + dir * 2, 'b', false);
+      add(f - 1, nr1, 'c', isPromo);
+      add(f + 1, nr1, 'c', isPromo);
+    }
+    return out;
+  }
+
+  if (cell.type === 'n') {
+    const jumps = [[1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]];
+    for (const [df, dr] of jumps) add(f + df, r + dr);
+    return out;
+  }
+
+  if (cell.type === 'k') {
+    for (let df = -1; df <= 1; df++) {
+      for (let dr = -1; dr <= 1; dr++) {
+        if (df === 0 && dr === 0) continue;
+        add(f + df, r + dr);
+      }
+    }
+    // Enroques (si el rey está en su casilla inicial)
+    const homeRank = color === 'w' ? 0 : 7;
+    if (f === 4 && r === homeRank) {
+      add(6, homeRank, 'k');
+      add(2, homeRank, 'q');
+      add(7, homeRank, 'k');
+      add(0, homeRank, 'q');
+    }
+    return out;
+  }
+
+  const dirs = [];
+  if (cell.type === 'b' || cell.type === 'q') dirs.push([1, 1], [1, -1], [-1, 1], [-1, -1]);
+  if (cell.type === 'r' || cell.type === 'q') dirs.push([1, 0], [-1, 0], [0, 1], [0, -1]);
+  for (const [df, dr] of dirs) {
+    let nf = f + df;
+    let nr = r + dr;
+    while (nf >= 0 && nf <= 7 && nr >= 0 && nr <= 7) {
+      add(nf, nr);
+      nf += df;
+      nr += dr;
+    }
+  }
+  return out;
+}
+
+function getCastlingRookMove(lastMove, chess) {
+  if (!lastMove) return null;
+  const { from, to } = lastMove;
+  const moved = chess.get(to);
+  if (!moved || moved.type !== 'k') return null;
+  if (from === 'e1' && to === 'g1') return { from: 'h1', to: 'f1' };
+  if (from === 'e1' && to === 'c1') return { from: 'a1', to: 'd1' };
+  if (from === 'e8' && to === 'g8') return { from: 'h8', to: 'f8' };
+  if (from === 'e8' && to === 'c8') return { from: 'a8', to: 'd8' };
+  return null;
+}
+
 export function mountChessView({ container, socket, user, onlineUsers, params }) {
   // Estado general de UI: pregame | game
   let screen = 'pregame';
@@ -259,6 +352,12 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
   let pendingPromo = null;
   let boardTheme = localStorage.getItem('bebop_chess_theme') || 'classic';
   let drag = null;
+  let hoverSq = null;
+  let premove = null; // { from, to, promotion? }
+  let premoveMode = false;
+  let confirmResign = false;
+  let confirmResignTimer = null;
+  let lastAnimatedMoveKey = null;
   let clockTimer = null;
   let resultDismissed = false;
 
@@ -281,6 +380,31 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
   function isMyTurn() {
     const c = myColor();
     return Boolean(c && state?.status === 'playing' && isLive() && state.turn === c);
+  }
+
+  function canPremove() {
+    const c = myColor();
+    return Boolean(c && state?.status === 'playing' && isLive() && state.turn !== c);
+  }
+
+  function resetConfirmResign() {
+    if (confirmResignTimer) {
+      clearTimeout(confirmResignTimer);
+      confirmResignTimer = null;
+    }
+    confirmResign = false;
+  }
+
+  function updateHoverSq(nextSq) {
+    if (hoverSq === nextSq) return;
+    const boardEl = container.querySelector('#chBoard');
+    if (hoverSq && boardEl) {
+      boardEl.querySelector(`[data-sq="${hoverSq}"]`)?.classList.remove('drag-over');
+    }
+    hoverSq = nextSq;
+    if (hoverSq && boardEl && drag?.active) {
+      boardEl.querySelector(`[data-sq="${hoverSq}"]`)?.classList.add('drag-over');
+    }
   }
 
   function clearAnnotations() {
@@ -330,7 +454,7 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     return replayToPly(state.history, viewPly);
   }
 
-  function renderBoard() {
+  function renderBoard(animateMove = false) {
     const boardEl = container.querySelector('#chBoard');
     if (!boardEl) return;
 
@@ -340,6 +464,8 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     const board = chess.board();
     const checkSq = !isPre && chess.inCheck() ? findKingSq(chess, chess.turn()) : null;
     const targets = new Map(isPre ? [] : legalTargets.map((m) => [m.to, m]));
+    const myCol = isPre ? null : myColor();
+    const canInteract = !isPre && myCol && state.status === 'playing' && isLive();
 
     const rows = isFlipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
     const cols = isFlipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
@@ -353,24 +479,58 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
         const cell = board[r][c];
         const cls = ['sq', (r + c) % 2 === 0 ? 'light' : 'dark'];
         if (lastMove && (lastMove.from === sq || lastMove.to === sq)) cls.push('last');
+        if (!isPre && premove && (premove.from === sq || premove.to === sq)) cls.push('premove');
         if (!isPre && selectedSq === sq) cls.push('sel');
         if (checkSq === sq) cls.push('check');
+        if (canInteract && cell && cell.color === myCol) cls.push('movable');
+        if (drag?.active && hoverSq === sq) cls.push('drag-over');
         const mv = targets.get(sq);
         if (mv) {
           const isCapture = Boolean(cell) || (typeof mv.flags === 'string' && mv.flags.includes('e'));
-          cls.push(isCapture ? 'cap' : 'dot');
+          cls.push(premoveMode ? 'pm-dot' : (isCapture ? 'cap' : 'dot'));
+          if (premoveMode && isCapture) cls.push('pm-cap');
         }
 
         html += `
           <div class="${cls.join(' ')}" data-sq="${sq}">
             ${ci === 0 ? `<span class="coord r">${8 - r}</span>` : ''}
             ${ri === 7 ? `<span class="coord f">${FILES[c]}</span>` : ''}
-            ${cell ? `<div class="piece">${getPieceSvg(cell.color, cell.type)}</div>` : ''}
+            ${cell ? `<div class="piece${!isPre && selectedSq === sq ? ' piece-selected' : ''}">${getPieceSvg(cell.color, cell.type)}</div>` : ''}
           </div>
         `;
       }
     }
     boardEl.innerHTML = html;
+
+    // Animación FLIP suave de la última jugada (y de la torre en enroque)
+    if (animateMove && !isPre && lastMove) {
+      const rect = boardEl.getBoundingClientRect();
+      const sqSize = rect.width / 8;
+      if (sqSize > 0) {
+        const slidePiece = (fromSq, toSq) => {
+          const el = boardEl.querySelector(`[data-sq="${toSq}"] .piece`);
+          if (!el) return;
+          const p1 = sqToFR(fromSq);
+          const p2 = sqToFR(toSq);
+          const c1 = isFlipped ? 7 - p1.f : p1.f;
+          const r1 = isFlipped ? p1.r : 7 - p1.r;
+          const c2 = isFlipped ? 7 - p2.f : p2.f;
+          const r2 = isFlipped ? p2.r : 7 - p2.r;
+          const dx = (c1 - c2) * sqSize;
+          const dy = (r1 - r2) * sqSize;
+          el.style.transition = 'none';
+          el.style.transform = `translate(${dx}px, ${dy}px)`;
+          el.style.zIndex = '6';
+          void el.offsetWidth;
+          el.style.transition = 'transform 165ms cubic-bezier(0.22, 1, 0.36, 1)';
+          el.style.transform = 'translate(0, 0)';
+        };
+        slidePiece(lastMove.from, lastMove.to);
+        const rookMove = getCastlingRookMove(lastMove, chess);
+        if (rookMove) slidePiece(rookMove.from, rookMove.to);
+      }
+    }
+
     renderArrows();
   }
 
@@ -391,13 +551,11 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     for (const a of list) {
       const p1 = sqToCoords(a.from, isFlipped);
       const p2 = sqToCoords(a.to, isFlipped);
-      const dx = p2.x - p1.x;
-      const dy = p2.y - p1.y;
-      const len = Math.hypot(dx, dy);
-      if (len < 1) continue;
-
-      const ux = dx / len;
-      const uy = dy / len;
+      const fr1 = sqToFR(a.from);
+      const fr2 = sqToFR(a.to);
+      const df = Math.abs(fr2.f - fr1.f);
+      const dr = Math.abs(fr2.r - fr1.r);
+      const isKnightL = (df === 1 && dr === 2) || (df === 2 && dr === 1);
       const col = ARROW_COLORS[a.color] || ARROW_COLORS.green;
 
       const startOffset = 2.6;
@@ -405,26 +563,71 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
       const headHalf = 2.5;
       const shaftWidth = 1.9;
 
-      const sx = p1.x + ux * startOffset;
-      const sy = p1.y + uy * startOffset;
-      const tipX = p2.x - ux * 0.4;
-      const tipY = p2.y - uy * 0.4;
-      const bx = tipX - ux * headLen;
-      const by = tipY - uy * headLen;
+      if (isKnightL) {
+        // Flecha en L: tramo largo primero, codo de 90° redondeado, tramo corto hacia la punta
+        const elbow = df === 2 ? { x: p2.x, y: p1.y } : { x: p1.x, y: p2.y };
+        const d1x = elbow.x - p1.x;
+        const d1y = elbow.y - p1.y;
+        const l1 = Math.hypot(d1x, d1y);
+        const u1x = d1x / l1;
+        const u1y = d1y / l1;
 
-      const px = -uy;
-      const py = ux;
+        const d2x = p2.x - elbow.x;
+        const d2y = p2.y - elbow.y;
+        const l2 = Math.hypot(d2x, d2y);
+        const u2x = d2x / l2;
+        const u2y = d2y / l2;
 
-      const pts = [
-        `${tipX},${tipY}`,
-        `${bx + px * headHalf},${by + py * headHalf}`,
-        `${bx - px * headHalf},${by - py * headHalf}`,
-      ].join(' ');
+        const sx = p1.x + u1x * startOffset;
+        const sy = p1.y + u1y * startOffset;
+        const tipX = p2.x - u2x * 0.4;
+        const tipY = p2.y - u2y * 0.4;
+        const bx = tipX - u2x * headLen;
+        const by = tipY - u2y * headLen;
 
-      inner += `
-        <line x1="${sx}" y1="${sy}" x2="${bx}" y2="${by}" stroke="${col}" stroke-width="${shaftWidth}" stroke-linecap="butt" />
-        <polygon points="${pts}" fill="${col}" />
-      `;
+        const px = -u2y;
+        const py = u2x;
+
+        const pts = [
+          `${tipX},${tipY}`,
+          `${bx + px * headHalf},${by + py * headHalf}`,
+          `${bx - px * headHalf},${by - py * headHalf}`,
+        ].join(' ');
+
+        inner += `
+          <polyline points="${sx},${sy} ${elbow.x},${elbow.y} ${bx},${by}" fill="none" stroke="${col}" stroke-width="${shaftWidth}" stroke-linejoin="round" stroke-linecap="butt" />
+          <polygon points="${pts}" fill="${col}" />
+        `;
+      } else {
+        const dx = p2.x - p1.x;
+        const dy = p2.y - p1.y;
+        const len = Math.hypot(dx, dy);
+        if (len < 1) continue;
+
+        const ux = dx / len;
+        const uy = dy / len;
+
+        const sx = p1.x + ux * startOffset;
+        const sy = p1.y + uy * startOffset;
+        const tipX = p2.x - ux * 0.4;
+        const tipY = p2.y - uy * 0.4;
+        const bx = tipX - ux * headLen;
+        const by = tipY - uy * headLen;
+
+        const px = -uy;
+        const py = ux;
+
+        const pts = [
+          `${tipX},${tipY}`,
+          `${bx + px * headHalf},${by + py * headHalf}`,
+          `${bx - px * headHalf},${by - py * headHalf}`,
+        ].join(' ');
+
+        inner += `
+          <line x1="${sx}" y1="${sy}" x2="${bx}" y2="${by}" stroke="${col}" stroke-width="${shaftWidth}" stroke-linecap="butt" />
+          <polygon points="${pts}" fill="${col}" />
+        `;
+      }
     }
 
     svg.innerHTML = inner;
@@ -710,8 +913,12 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     viewPly = null;
     selectedSq = null;
     legalTargets = [];
+    premove = null;
+    premoveMode = false;
     pendingPromo = null;
     resultDismissed = false;
+    lastAnimatedMoveKey = null;
+    resetConfirmResign();
     clearAnnotations();
     stopClock();
     clearDrag();
@@ -930,8 +1137,12 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     flipped = myColor() === 'b';
     selectedSq = null;
     legalTargets = [];
+    premove = null;
+    premoveMode = false;
     pendingPromo = null;
     resultDismissed = false;
+    lastAnimatedMoveKey = null;
+    resetConfirmResign();
     clearAnnotations();
 
     mountGameSide();
@@ -1053,21 +1264,47 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
 
     const controls = container.querySelector('#chControls');
     if (c && state.status === 'playing') {
-      controls.innerHTML = `
-        <button class="ch-ctrl-btn" id="btnDraw" ${state.drawOffer === c ? 'disabled' : ''}>
-          <span class="ch-ic sm">${ICONS.handshake}</span>
-          <span>${state.drawOffer === c ? 'Ofrecidas' : 'Tablas'}</span>
-        </button>
-        <button class="ch-ctrl-btn danger" id="btnResign">
-          <span class="ch-ic sm">${ICONS.flag}</span>
-          <span>Rendirse</span>
-        </button>
-      `;
-      controls.querySelector('#btnDraw').onclick = () => socket.emit('chess:draw_offer');
-      controls.querySelector('#btnResign').onclick = () => {
-        if (confirm('¿Rendirse en esta partida?')) socket.emit('chess:resign');
-      };
+      if (confirmResign) {
+        controls.innerHTML = `
+          <button class="ch-ctrl-btn danger-solid" id="btnResignConfirm">
+            <span class="ch-ic sm">${ICONS.flag}</span>
+            <span>¿Confirmar rendición?</span>
+          </button>
+          <button class="ch-ctrl-btn compact" id="btnResignCancel" title="Cancelar">
+            <span class="ch-ic sm">${ICONS.x}</span>
+          </button>
+        `;
+        controls.querySelector('#btnResignConfirm').onclick = () => {
+          resetConfirmResign();
+          socket.emit('chess:resign');
+        };
+        controls.querySelector('#btnResignCancel').onclick = () => {
+          resetConfirmResign();
+          renderSide();
+        };
+      } else {
+        controls.innerHTML = `
+          <button class="ch-ctrl-btn" id="btnDraw" ${state.drawOffer === c ? 'disabled' : ''}>
+            <span class="ch-ic sm">${ICONS.handshake}</span>
+            <span>${state.drawOffer === c ? 'Ofrecidas' : 'Tablas'}</span>
+          </button>
+          <button class="ch-ctrl-btn danger" id="btnResign">
+            <span class="ch-ic sm">${ICONS.flag}</span>
+            <span>Rendirse</span>
+          </button>
+        `;
+        controls.querySelector('#btnDraw').onclick = () => socket.emit('chess:draw_offer');
+        controls.querySelector('#btnResign').onclick = () => {
+          confirmResign = true;
+          confirmResignTimer = setTimeout(() => {
+            confirmResign = false;
+            renderSide();
+          }, 4000);
+          renderSide();
+        };
+      }
     } else if (c && state.status === 'finished') {
+      resetConfirmResign();
       controls.innerHTML = `
         <button class="ch-ctrl-btn accent" id="btnRematch" ${state.rematchVotes.includes(c) ? 'disabled' : ''}>
           <span class="ch-ic sm">${ICONS.refresh}</span>
@@ -1125,27 +1362,38 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     }
   }
 
-  function renderGameAll() {
-    renderBoard();
+  function renderGameAll(animateMove = false) {
+    renderBoard(animateMove);
     renderSidePlayers();
     renderSide();
   }
 
   /* ====================
-     MOVIMIENTOS Y FLECHAS
+     MOVIMIENTOS, PREMOVES Y FLECHAS
      ==================== */
+
+  function queuePremove(from, to, promotion) {
+    premove = { from, to, promotion: promotion || undefined };
+    selectedSq = null;
+    legalTargets = [];
+    premoveMode = false;
+    clearAnnotations();
+    renderBoard();
+  }
 
   function sendMove(from, to, promotion) {
     selectedSq = null;
     legalTargets = [];
+    premoveMode = false;
+    premove = null;
     clearAnnotations();
     renderBoard();
     socket.emit('chess:move', { from, to, promotion });
   }
 
-  function openPromo(from, to, color) {
+  function openPromo(from, to, color, isPremove = false) {
     const promoEl = container.querySelector('#chPromo');
-    pendingPromo = { from, to };
+    pendingPromo = { from, to, isPremove };
     promoEl.classList.remove('hidden');
     promoEl.innerHTML = `
       <div class="ch-promo-box">
@@ -1159,13 +1407,41 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
         promoEl.classList.add('hidden');
         const mv = pendingPromo;
         pendingPromo = null;
-        if (mv) sendMove(mv.from, mv.to, b.dataset.p);
+        if (!mv) return;
+        if (mv.isPremove) queuePremove(mv.from, mv.to, b.dataset.p);
+        else sendMove(mv.from, mv.to, b.dataset.p);
       };
     });
   }
 
+  function cancelSelectionOrPremove() {
+    let changed = false;
+    if (drag) {
+      clearDrag();
+      changed = true;
+    }
+    if (pendingPromo) {
+      pendingPromo = null;
+      container.querySelector('#chPromo')?.classList.add('hidden');
+      changed = true;
+    }
+    if (selectedSq !== null || legalTargets.length) {
+      selectedSq = null;
+      legalTargets = [];
+      premoveMode = false;
+      changed = true;
+    } else if (premove) {
+      premove = null;
+      changed = true;
+    }
+    if (changed) renderBoard();
+    return changed;
+  }
+
   function handleSquareClick(sq) {
-    if (!isMyTurn()) return;
+    const myTurn = isMyTurn();
+    const pmTurn = canPremove();
+    if (!myTurn && !pmTurn) return;
     const chess = new Chess(state.fen);
     const cell = chess.get(sq);
     const color = myColor();
@@ -1173,17 +1449,21 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     if (selectedSq) {
       const hits = legalTargets.filter((m) => m.to === sq);
       if (hits.length) {
-        if (hits.some((m) => m.promotion)) return openPromo(selectedSq, sq, color);
-        return sendMove(selectedSq, sq);
+        if (hits.some((m) => m.promotion)) return openPromo(selectedSq, sq, color, !myTurn);
+        if (myTurn) return sendMove(selectedSq, sq);
+        return queuePremove(selectedSq, sq);
       }
     }
 
     if (cell && cell.color === color) {
       selectedSq = sq;
-      legalTargets = chess.moves({ square: sq, verbose: true });
+      premoveMode = !myTurn;
+      legalTargets = myTurn ? chess.moves({ square: sq, verbose: true }) : getPremoveTargets(chess, sq, color);
     } else {
       selectedSq = null;
       legalTargets = [];
+      premoveMode = false;
+      if (pmTurn && premove) premove = null;
     }
     renderBoard();
   }
@@ -1195,6 +1475,8 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
 
     if (e.button === 2) {
       e.preventDefault();
+      // Click derecho con pieza seleccionada, drag, promoción o premove => cancelar primero
+      if (cancelSelectionOrPremove()) return;
       rightDrag = { from: sq, to: sq, color: getArrowColorKey(e) };
       renderArrows();
       return;
@@ -1204,7 +1486,11 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
 
     clearAnnotations();
 
-    if (screen !== 'game' || !isMyTurn()) return;
+    if (screen !== 'game') return;
+    const myTurn = isMyTurn();
+    const pmTurn = canPremove();
+    if (!myTurn && !pmTurn) return;
+
     const promoEl = container.querySelector('#chPromo');
     if (promoEl && !promoEl.classList.contains('hidden')) return;
 
@@ -1214,12 +1500,13 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
 
     if (cell && cell.color === color) {
       selectedSq = sq;
-      legalTargets = chess.moves({ square: sq, verbose: true });
+      premoveMode = !myTurn;
+      legalTargets = myTurn ? chess.moves({ square: sq, verbose: true }) : getPremoveTargets(chess, sq, color);
       renderBoard();
       const boardEl = container.querySelector('#chBoard');
       const src = boardEl.querySelector(`[data-sq="${sq}"] .piece`);
       if (!src) return;
-      drag = { from: sq, x: e.clientX, y: e.clientY, active: false, ghost: null, src, color, type: cell.type };
+      drag = { from: sq, x: e.clientX, y: e.clientY, active: false, ghost: null, src, color, type: cell.type, isPremove: !myTurn };
     } else {
       handleSquareClick(sq);
     }
@@ -1238,7 +1525,8 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     if (!drag) return;
     if (!drag.active && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 6) {
       drag.active = true;
-      drag.src.style.opacity = '0.25';
+      drag.src.style.opacity = '0.22';
+      container.querySelector('#chBoard')?.classList.add('is-dragging');
       const g = document.createElement('div');
       g.className = 'ch-drag-ghost';
       g.innerHTML = getPieceSvg(drag.color, drag.type);
@@ -1251,6 +1539,8 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     if (drag.active && drag.ghost) {
       drag.ghost.style.left = `${e.clientX}px`;
       drag.ghost.style.top = `${e.clientY}px`;
+      const targetSq = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-sq]')?.dataset.sq || null;
+      updateHoverSq(targetSq);
     }
   }
 
@@ -1258,6 +1548,8 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     if (!drag) return;
     if (drag.ghost) drag.ghost.remove();
     if (drag.src) drag.src.style.opacity = '';
+    container.querySelector('#chBoard')?.classList.remove('is-dragging');
+    updateHoverSq(null);
     drag = null;
   }
 
@@ -1283,7 +1575,7 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     }
 
     if (!drag) return;
-    const { from, active, color } = drag;
+    const { from, active, color, isPremove } = drag;
     clearDrag();
     if (!active) return;
 
@@ -1291,7 +1583,8 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     if (targetSq && targetSq !== from) {
       const hits = legalTargets.filter((m) => m.to === targetSq);
       if (hits.length) {
-        if (hits.some((m) => m.promotion)) openPromo(from, targetSq, color);
+        if (hits.some((m) => m.promotion)) openPromo(from, targetSq, color, isPremove);
+        else if (isPremove) queuePremove(from, targetSq);
         else sendMove(from, targetSq);
       }
     }
@@ -1337,8 +1630,16 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
 
     if (lastStatus === 'finished' && newState.status === 'playing') {
       resultDismissed = false;
+      premove = null;
+      lastAnimatedMoveKey = null;
+      resetConfirmResign();
       clearAnnotations();
     }
+
+    const hadNewMove = newState.history.length > lastHistLen && lastHistLen >= 0;
+    const moveKey = newState.lastMove ? `${newState.history.length}:${newState.lastMove.from}-${newState.lastMove.to}` : null;
+    const shouldAnimate = Boolean(hadNewMove && moveKey && moveKey !== lastAnimatedMoveKey && isLive());
+    if (moveKey) lastAnimatedMoveKey = moveKey;
 
     if (newState.history.length > lastHistLen) {
       viewPly = null;
@@ -1353,7 +1654,30 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
 
     lastHistLen = newState.history.length;
     lastStatus = newState.status;
-    renderGameAll();
+
+    if (newState.status !== 'playing') {
+      premove = null;
+      resetConfirmResign();
+    }
+
+    renderGameAll(shouldAnimate);
+
+    // Ejecutar premove en cola si ya es mi turno
+    if (premove && newState.status === 'playing' && newState.turn === myColor()) {
+      const pm = premove;
+      premove = null;
+      try {
+        const test = new Chess(newState.fen);
+        const mv = test.move({ from: pm.from, to: pm.to, promotion: pm.promotion || undefined });
+        if (mv) {
+          socket.emit('chess:move', { from: pm.from, to: pm.to, promotion: pm.promotion || undefined });
+          return;
+        }
+      } catch {
+        // Premove ilegal tras la jugada rival: se descarta en silencio
+      }
+      renderBoard();
+    }
   }
 
   socket.on('chess:tables', onTables);
@@ -1377,6 +1701,7 @@ export function mountChessView({ container, socket, user, onlineUsers, params })
     },
     destroy() {
       stopClock();
+      resetConfirmResign();
       clearDrag();
       socket.off('chess:tables', onTables);
       socket.off('chess:state', onState);

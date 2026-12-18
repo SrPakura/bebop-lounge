@@ -530,9 +530,19 @@ function applyAction(table, idx, action, rawAmount) {
 }
 
 function handleLeave(socket, user) {
-  const ref = socketSeat.get(socket.id);
-  if (!ref) return;
+  let ref = socketSeat.get(socket.id);
   socketSeat.delete(socket.id);
+
+  if (!ref && user?.id) {
+    for (const [channelId, t] of tables.entries()) {
+      const idx = t.seats.findIndex((seat) => seat?.userId === user.id);
+      if (idx !== -1) {
+        ref = { channelId, seatIdx: idx };
+        break;
+      }
+    }
+  }
+  if (!ref) return;
   socket.leave(`pk:${ref.channelId}`);
 
   const table = tables.get(ref.channelId);
@@ -541,7 +551,7 @@ function handleLeave(socket, user) {
   const s = table.seats[ref.seatIdx];
   if (!s || s.userId !== user?.id) return;
 
-  if (table.phase === 'waiting' || !s.inHand) {
+  if (table.phase === 'waiting' || table.phase === 'showdown' || !s.inHand) {
     table.seats[ref.seatIdx] = null;
     broadcast(table);
     return;

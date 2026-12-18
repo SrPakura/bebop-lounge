@@ -320,7 +320,7 @@ async function resolvePayouts(table) {
   table.timer = setTimeout(() => startBetting(table), PAYOUT_SHOW_MS);
 }
 
-function handleLeave(socket, user) {
+function handleLeave(socket, user, unwatch = false) {
   let ref = socketSeat.get(socket.id);
   socketSeat.delete(socket.id);
 
@@ -335,7 +335,7 @@ function handleLeave(socket, user) {
     }
   }
   if (!ref) return;
-  socket.leave(`bj:${ref.channelId}`);
+  if (unwatch) socket.leave(`bj:${ref.channelId}`);
 
   const table = tables.get(ref.channelId);
   if (!table) return;
@@ -373,7 +373,7 @@ export function registerBlackjack(socket, ctx) {
   socket.on('bj:unwatch', () => {
     const meta = ctx.socketMeta.get(socket.id);
     if (!meta) return;
-    handleLeave(socket, meta.user);
+    handleLeave(socket, meta.user, true);
     socket.leave(`bj:${meta.channelId}`);
   });
 
@@ -430,7 +430,7 @@ export function registerBlackjack(socket, ctx) {
 
   socket.on('bj:leave', () => {
     const meta = ctx.socketMeta.get(socket.id);
-    if (meta) handleLeave(socket, meta.user);
+    if (meta) handleLeave(socket, meta.user, false);
   });
 
   socket.on('bj:bet', ({ amount } = {}, cb) => {
@@ -533,6 +533,6 @@ export function registerBlackjack(socket, ctx) {
 
   socket.on('disconnect', () => {
     const meta = ctx.socketMeta.get(socket.id);
-    if (meta) handleLeave(socket, meta.user);
+    if (meta) handleLeave(socket, meta.user, true);
   });
 }

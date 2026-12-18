@@ -529,7 +529,7 @@ function applyAction(table, idx, action, rawAmount) {
   return { ok: true };
 }
 
-function handleLeave(socket, user) {
+function handleLeave(socket, user, unwatch = false) {
   let ref = socketSeat.get(socket.id);
   socketSeat.delete(socket.id);
 
@@ -543,7 +543,7 @@ function handleLeave(socket, user) {
     }
   }
   if (!ref) return;
-  socket.leave(`pk:${ref.channelId}`);
+  if (unwatch) socket.leave(`pk:${ref.channelId}`);
 
   const table = tables.get(ref.channelId);
   if (!table) return;
@@ -590,7 +590,7 @@ export function registerPoker(socket, ctx) {
   socket.on('pk:unwatch', () => {
     const meta = ctx.socketMeta.get(socket.id);
     if (!meta) return;
-    handleLeave(socket, meta.user);
+    handleLeave(socket, meta.user, true);
     socket.leave(`pk:${meta.channelId}`);
   });
 
@@ -650,7 +650,7 @@ export function registerPoker(socket, ctx) {
 
   socket.on('pk:leave', () => {
     const meta = ctx.socketMeta.get(socket.id);
-    if (meta) handleLeave(socket, meta.user);
+    if (meta) handleLeave(socket, meta.user, false);
   });
 
   socket.on('pk:action', ({ action, amount } = {}, cb) => {
@@ -669,6 +669,6 @@ export function registerPoker(socket, ctx) {
 
   socket.on('disconnect', () => {
     const meta = ctx.socketMeta.get(socket.id);
-    if (meta) handleLeave(socket, meta.user);
+    if (meta) handleLeave(socket, meta.user, true);
   });
 }

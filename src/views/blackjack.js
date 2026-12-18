@@ -118,14 +118,15 @@ export function mountBlackjackView({ container, socket, user }) {
       return;
     }
 
-    if (next.phase === 'betting') {
-      if (prev && prev !== 'betting') {
+    if (next.phase === 'betting' || next.phase === 'payout') {
+      if (next.phase === 'payout' || (prev && prev !== 'betting')) {
         const anyBj = next.seats.some((s) => s?.hands?.some((h) => h.result === 'blackjack'));
         const anyWin = next.seats.some((s) => s?.lastOutcome?.outcome === 'w');
         const anyBust = next.seats.some((s) => s?.hands?.some((h) => h.result === 'bust'));
-        if (anyBj) crupier.setMood('shock', 2400);
-        else if (anyWin) crupier.setMood('happy', 2200);
-        else if (anyBust) crupier.setMood('sad', 2000);
+        if (anyBj) crupier.setMood('jackpot', 3000);
+        else if (anyWin) crupier.setMood('happy', 2600);
+        else if (anyBust) crupier.setMood('surprised', 2400);
+        else if (next.dealer?.value === 21) crupier.setMood('smirk', 2400);
         else crupier.setMood('idle');
       } else {
         crupier.setMood('idle');

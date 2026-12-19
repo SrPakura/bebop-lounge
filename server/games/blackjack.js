@@ -27,6 +27,7 @@ function getOrCreateTable(channelId) {
       timer: null,
       roundMessage: 'Sitúate en un asiento para empezar.',
       roundSeq: 0,
+      savedChips: new Map(), // userId -> chips al levantarse (evita farmeo salir/entrar)
     });
   }
   return tables.get(channelId);
@@ -129,6 +130,7 @@ function startBetting(table) {
     const s = table.seats[i];
     if (!s) continue;
     if (s.leaving) {
+      table.savedChips.set(s.userId, s.chips);
       table.seats[i] = null;
       continue;
     }
@@ -344,6 +346,7 @@ function handleLeave(socket, user, unwatch = false) {
   if (!s || s.userId !== user?.id) return;
 
   if (table.phase === 'betting' || table.phase === 'payout' || !s.hands.length) {
+    table.savedChips.set(s.userId, s.chips);
     table.seats[ref.seatIdx] = null;
     if (table.phase === 'betting') scheduleBetCountdown(table);
   } else {
@@ -384,17 +387,21 @@ export function registerBlackjack(socket, ctx) {
     const table = getOrCreateTable(meta.channelId);
     socket.join(`bj:${meta.channelId}`);
 
-    // Si ya está sentado, simplemente suma +1000 € si está en recarga
+    // Si ya está sentado, solo recarga si no tiene saldo suficiente (<10 €) ni apuesta/mano activa
     const existingIdx = table.seats.findIndex((s) => s?.userId === meta.user.id);
     if (existingIdx !== -1) {
       const s = table.seats[existingIdx];
       s.socketId = socket.id;
       s.leaving = false;
-      s.chips += JOIN_BONUS;
-      await storeRef.recordJoinTable(meta.user, 'blackjack');
+      const canRebuy = s.chips < 10 && !s.betLocked && s.hands.length === 0;
+      if (canRebuy) {
+        s.chips = JOIN_BONUS;
+        table.savedChips.delete(meta.user.id);
+        await storeRef.recordJoinTable(meta.user, 'blackjack');
+      }
       socketSeat.set(socket.id, { channelId: meta.channelId, seatIdx: existingIdx });
       broadcast(table);
-      return cb?.({ ok: true, seatIdx: existingIdx });
+      return cb?.({ ok: true, seatIdx: existingIdx, alreadySeated: !canRebuy, rebought: canRebuy });
     }
 
     const idx = Number.isInteger(seatIdx) && seatIdx >= 0 && seatIdx < MAX_SEATS && !table.seats[seatIdx]
@@ -403,7 +410,11 @@ export function registerBlackjack(socket, ctx) {
     if (idx === -1) return cb?.({ error: 'La mesa está llena.' });
 
     const profile = await storeRef.ensureUser(meta.user);
-    await storeRef.recordJoinTable(meta.user, 'blackjack');
+    const saved = table.savedChips.get(meta.user.id);
+    const isFreshBuyIn = !(Number.isFinite(saved) && saved >= 10);
+    const startChips = isFreshBuyIn ? JOIN_BONUS : saved;
+    table.savedChips.delete(meta.user.id);
+    if (isFreshBuyIn) await storeRef.recordJoinTable(meta.user, 'blackjack');
 
     table.seats[idx] = {
       socketId: socket.id,
@@ -411,7 +422,7 @@ export function registerBlackjack(socket, ctx) {
       username: meta.user.username,
       avatar: meta.user.avatar || null,
       elo: profile.games.blackjack.elo,
-      chips: JOIN_BONUS,
+      chips: startChips,
       pendingBet: 0,
       betLocked: false,
       roundWagered: 0,

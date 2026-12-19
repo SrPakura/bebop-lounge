@@ -1,21 +1,9 @@
-import { renderHand, renderChipStack, renderPokerChipSvg } from '../components/cardsView.js';
-import { createDealerCharacter } from '../components/dealerCharacter.js';
+import { renderPokerChipSvg } from '../components/cardsView.js';
+import { createNoirStage3D } from '../components/noirStage3d.js';
 import { sounds } from '../sounds.js';
 import { ICONS } from '../icons.js';
 
 const CHIP_AMOUNTS = [10, 25, 50, 100, 250];
-
-// Coordenadas normalizadas (-1..1) para que el crupier mire a cada asiento
-const BJ_SEAT_LOOK = [
-  [-0.95, 0.2],
-  [-0.55, 0.68],
-  [0, 0.85],
-  [0.55, 0.68],
-  [0.95, 0.2],
-];
-
-// Lado del avatar para cada asiento
-const BJ_SEAT_SIDE = ['left', 'left', 'left', 'right', 'right'];
 
 function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, (c) => ({
@@ -25,15 +13,6 @@ function escapeHtml(str) {
     '"': '&quot;',
     "'": '&#39;',
   }[c]));
-}
-
-function avatarHtml(s) {
-  const init = escapeHtml((s?.username || '?')[0].toUpperCase());
-  if (s?.avatar && s?.userId && !String(s.userId).startsWith('guest_')) {
-    const url = `https://cdn.discordapp.com/avatars/${s.userId}/${s.avatar}.png?size=64`;
-    return `<div class="ov-av"><img src="${url}" alt="" onerror="this.remove()" /><span>${init}</span></div>`;
-  }
-  return `<div class="ov-av"><span>${init}</span></div>`;
 }
 
 const HAND_BADGE = {
@@ -48,14 +27,20 @@ export function mountBlackjackView({ container, socket, user }) {
   let state = null;
   let draftBet = 0;
   let prevCardCount = 0;
-  let prevDealerLen = 0;
-  let prevSeatHandLens = new Map(); // `${seatIdx}-${handIdx}` -> len
   let prevPhase = null;
   let timerId = null;
+  let seatEls = [];
 
   container.innerHTML = `
-    <div class="casino-stage bj-stage">
-      <div class="casino-hud">
+    <div class="casino-stage bj-stage noir-3d-stage">
+      <div class="noir-3d-mount" id="bjStage3d"></div>
+
+      <div class="noir-overlay-layer" id="bjOverlay">
+        <div class="noir-dealer-score hidden" id="bjDealerScore"></div>
+        <div id="bjSeats"></div>
+      </div>
+
+      <div class="casino-hud noir-hud">
         <div class="casino-hud-l">
           <span class="casino-pill-title">Blackjack</span>
           <span class="casino-hud-msg" id="bjMsg">Cargando mesa...</span>
@@ -66,24 +51,47 @@ export function mountBlackjackView({ container, socket, user }) {
         </div>
       </div>
 
-      <div class="oval-arena">
-        <div class="oval-table bj-oval">
-          <div class="oval-felt">
-            <div class="bj-dealer-area" id="bjDealer"></div>
-            <div class="oval-center-rules" id="bjRules">BLACKJACK PAGA 3:2 · BANCA SE PLANTA EN 17</div>
-          </div>
+      <div class="noir-pov-hint hidden" id="bjPovHint">Mueve el ratón para mirar la mesa · Abajo: tus cartas</div>
+      <div class="noir-hand-badge hidden" id="bjMyScore"></div>
 
-          <div class="crupier-anchor" id="bjCrupier"></div>
-          <div class="oval-seats-layer" id="bjSeats"></div>
-        </div>
-      </div>
-
-      <div class="casino-dock" id="bjDock"></div>
+      <div class="casino-dock noir-dock" id="bjDock"></div>
     </div>
   `;
 
-  const stageEl = container.querySelector('.casino-stage');
-  const crupier = createDealerCharacter(container.querySelector('#bjCrupier'), stageEl);
+  const stageMount = container.querySelector('#bjStage3d');
+  const dealerScoreEl = container.querySelector('#bjDealerScore');
+  const seatsEl = container.querySelector('#bjSeats');
+  const povHintEl = container.querySelector('#bjPovHint');
+  const myScoreEl = container.querySelector('#bjMyScore');
+
+  const stage3d = createNoirStage3D(stageMount, {
+    mode: 'blackjack',
+    onProject(proj) {
+      if (state) {
+        const showDealer = (state.dealer?.cards?.length || 0) > 0 && proj.dealer.visible;
+        dealerScoreEl.classList.toggle('hidden', !showDealer);
+        if (showDealer) {
+          dealerScoreEl.style.transform = `translate(-50%, -50%) translate(${proj.dealer.x}px, ${proj.dealer.y}px)`;
+        }
+      }
+      povHintEl.classList.toggle('hidden', !proj.inPov);
+      const me = mySeatIdx();
+      for (let i = 0; i < seatEls.length; i++) {
+        const el = seatEls[i];
+        const p = proj.seats[i];
+        if (!el || !p) continue;
+        const hideSelf = i === me && proj.inPov;
+        if (!p.visible || hideSelf) {
+          el.style.opacity = '0';
+          el.style.pointerEvents = 'none';
+        } else {
+          el.style.opacity = '1';
+          el.style.pointerEvents = 'auto';
+          el.style.transform = `translate(-50%, -50%) translate(${p.x}px, ${p.y}px)`;
+        }
+      }
+    },
+  });
 
   container.querySelector('#bjMute').onclick = (e) => {
     e.currentTarget.innerHTML = sounds.toggleMute() ? ICONS.volumeOff : ICONS.volumeOn;
@@ -108,86 +116,60 @@ export function mountBlackjackView({ container, socket, user }) {
     prevPhase = next.phase;
 
     if (next.phase === 'playing' && next.turnSeat !== null && next.turnSeat >= 0) {
-      const look = BJ_SEAT_LOOK[next.turnSeat] || [0, 0.7];
-      crupier.lookAt(look[0], look[1], 2400);
-      if (dealtNew) {
-        crupier.setMood('dealing', 900);
-      } else {
-        crupier.setMood('thinking');
-      }
+      if (dealtNew) stage3d.setMood('dealing', 900);
+      else if (next.turnSeat === mySeatIdx()) stage3d.setMood('smirk');
+      else stage3d.setMood('thinking');
       return;
     }
-
-    if (next.phase === 'betting' || next.phase === 'payout') {
-      if (next.phase === 'payout' || (prev && prev !== 'betting')) {
-        const anyBj = next.seats.some((s) => s?.hands?.some((h) => h.result === 'blackjack'));
-        const anyWin = next.seats.some((s) => s?.lastOutcome?.outcome === 'w');
-        const anyBust = next.seats.some((s) => s?.hands?.some((h) => h.result === 'bust'));
-        if (anyBj) crupier.setMood('jackpot', 3000);
-        else if (anyWin) crupier.setMood('happy', 2600);
-        else if (anyBust) crupier.setMood('surprised', 2400);
-        else if (next.dealer?.value === 21) crupier.setMood('smirk', 2400);
-        else crupier.setMood('idle');
-      } else {
-        crupier.setMood('idle');
-      }
+    if (next.phase === 'payout' || (prev && prev !== 'betting' && next.phase === 'betting')) {
+      const anyBj = next.seats.some((s) => s?.hands?.some((h) => h.result === 'blackjack'));
+      const anyWin = next.seats.some((s) => s?.lastOutcome?.outcome === 'w');
+      const anyBust = next.seats.some((s) => s?.hands?.some((h) => h.result === 'bust'));
+      if (anyBj) stage3d.setMood('jackpot', 3000);
+      else if (anyWin) stage3d.setMood('happy', 2600);
+      else if (anyBust) stage3d.setMood('surprised', 2400);
+      else if (next.dealer?.value === 21) stage3d.setMood('smirk', 2400);
+      else stage3d.setMood('smirk');
       return;
     }
-
     if (next.phase === 'dealer' || next.phase === 'resolving') {
-      if (next.dealer?.value === 21) {
-        crupier.setMood('smirk', 2000);
-      } else if (next.dealer?.value > 21) {
-        crupier.setMood('shock', 2000);
-      } else if (dealtNew) {
-        crupier.setMood('dealing', 900);
-      } else {
-        crupier.setMood('thinking');
-      }
-    }
-  }
-
-  function renderDealer() {
-    const el = container.querySelector('#bjDealer');
-    const rules = container.querySelector('#bjRules');
-    if (!el || !state) return;
-    const d = state.dealer;
-    if (rules) rules.classList.toggle('hidden', d.cards.length > 0);
-
-    if (!d.cards.length) {
-      el.innerHTML = '';
+      if (next.dealer?.value === 21) stage3d.setMood('smirk', 2000);
+      else if (next.dealer?.value > 21) stage3d.setMood('shock', 2000);
+      else if (dealtNew) stage3d.setMood('dealing', 900);
+      else stage3d.setMood('thinking');
       return;
     }
-
-    el.innerHTML = `
-      <div class="bj-dealer-cards">
-        ${renderHand(d.cards, { fan: false, animateFrom: prevDealerLen })}
-      </div>
-      <div class="bj-dealer-score ${d.value > 21 ? 'bust' : d.value === 21 ? 'bj' : ''}">
-        <span>BANCA</span>
-        <strong>${d.value}</strong>
-      </div>
-    `;
+    stage3d.setMood('smirk');
   }
 
-  function renderSeats() {
-    const el = container.querySelector('#bjSeats');
-    if (!el || !state) return;
+  function renderProjectedUI() {
+    const d = state.dealer;
+    dealerScoreEl.className = `noir-dealer-score ${d.cards.length ? '' : 'hidden'} ${d.value > 21 ? 'bust' : d.value === 21 ? 'bj' : ''}`;
+    dealerScoreEl.innerHTML = d.cards.length ? `<span>BANCA</span><strong>${d.value}</strong>` : '';
+
     const me = mySeatIdx();
+    const mySeat = me >= 0 ? state.seats[me] : null;
+    if (mySeat?.hands?.length) {
+      const txt = mySeat.hands
+        .map((h) => {
+          const val = h.soft && h.total < 21 && h.total >= 12 ? `${h.total - 10}/${h.total}` : `${h.total}`;
+          const b = h.result ? ` · ${HAND_BADGE[h.result]?.txt || ''}` : '';
+          return `${val} (${h.bet} €)${b}`;
+        })
+        .join('  |  ');
+      myScoreEl.classList.remove('hidden');
+      myScoreEl.textContent = `Tus manos: ${txt}`;
+    } else {
+      myScoreEl.classList.add('hidden');
+    }
 
-    const nextLens = new Map();
-
-    el.innerHTML = state.seats
+    seatsEl.innerHTML = state.seats
       .map((s, idx) => {
-        const side = BJ_SEAT_SIDE[idx] || 'left';
-        const posCls = `bj-pos-${idx}`;
-
         if (!s) {
           return `
-            <div class="ov-seat ${posCls} empty">
-              <button class="ov-join-btn" data-join="${idx}">
-                <span class="ov-join-plus">+</span>
-                <span class="ov-join-txt">Unirse</span>
+            <div class="noir-seat-anchor empty" data-seat-anchor="${idx}">
+              <button class="noir-join-btn" data-join="${idx}">
+                <span>+ Unirse</span>
                 <small>+1000 €</small>
               </button>
             </div>
@@ -197,59 +179,35 @@ export function mountBlackjackView({ container, socket, user }) {
         const isMe = idx === me;
         const isTurn = state.phase === 'playing' && state.turnSeat === idx;
         const out = s.lastOutcome;
-
-        const handsHtml = s.hands.length
-          ? s.hands
-              .map((h, hi) => {
-                const key = `${idx}-${hi}`;
-                const prevLen = prevSeatHandLens.get(key) ?? 0;
-                nextLens.set(key, h.cards.length);
-                const activeHand = isTurn && state.turnHand === hi;
-                const badge = h.result ? HAND_BADGE[h.result] : null;
-                const totalTxt = h.soft && h.total < 21 && h.total >= 12 ? `${h.total - 10}/${h.total}` : `${h.total}`;
-                return `
-                  <div class="ov-bj-hand ${activeHand ? 'cur' : ''}">
-                    ${renderHand(h.cards, { small: s.hands.length > 1 || !isMe, fan: true, animateFrom: prevLen })}
-                    <div class="ov-bj-meta">
-                      <span class="bj-total ${h.isBust ? 'bust' : h.isBlackjack ? 'bj' : ''}">${totalTxt}</span>
-                      <span class="bj-bet">${h.bet} €</span>
-                    </div>
-                    ${badge ? `<span class="ov-badge ${badge.cls}">${badge.txt}</span>` : ''}
-                  </div>
-                `;
-              })
-              .join('')
+        const handMeta = s.hands?.length
+          ? s.hands.map((h) => {
+              const t = h.soft && h.total < 21 && h.total >= 12 ? `${h.total - 10}/${h.total}` : `${h.total}`;
+              const b = h.result ? HAND_BADGE[h.result]?.txt : '';
+              return `<span class="noir-badge ${h.isBust ? 'loss' : h.isBlackjack ? 'hand' : 'act'}">${t}${b ? ` · ${b}` : ''}</span>`;
+            }).join('')
           : s.betLocked
-            ? `<div class="ov-chip-bet">${renderChipStack(s.pendingBet)}<span>${s.pendingBet} €</span></div>`
-            : `<span class="ov-status-tag">${state.phase === 'betting' ? 'Apostando...' : 'Esperando'}</span>`;
+            ? `<span class="noir-badge blind">${s.pendingBet} €</span>`
+            : `<span class="noir-badge act">${state.phase === 'betting' ? 'Apostando...' : 'Esperando'}</span>`;
 
         return `
-          <div class="ov-seat ${posCls} side-${side} filled ${isMe ? 'me' : ''} ${isTurn ? 'turn' : ''}">
+          <div class="noir-seat-anchor filled ${isMe ? 'me' : ''} ${isTurn ? 'turn' : ''}" data-seat-anchor="${idx}">
             ${out
-              ? `<div class="ov-outcome ${out.outcome === 'w' ? 'win' : out.outcome === 'l' ? 'loss' : 'push'}">
+              ? `<div class="noir-outcome ${out.outcome === 'w' ? 'win' : out.outcome === 'l' ? 'loss' : 'push'}">
                    ${out.netEuro >= 0 ? '+' : ''}${out.netEuro} € · ${out.eloDelta >= 0 ? '+' : ''}${out.eloDelta} ELO
                  </div>`
               : ''}
-
-            <div class="ov-cards-above bj-hands-above">
-              ${handsHtml}
+            <div class="noir-tag">
+              <strong>${escapeHtml(s.username)}</strong>
+              <span>${s.chips} €</span>
             </div>
-
-            <div class="ov-pill-wrap">
-              ${avatarHtml(s)}
-              <div class="ov-pill">
-                <strong class="ov-name">${escapeHtml(s.username)}</strong>
-                <span class="ov-stack">${s.chips} €</span>
-              </div>
-            </div>
+            <div class="noir-badge-row">${handMeta}</div>
           </div>
         `;
       })
       .join('');
 
-    prevSeatHandLens = nextLens;
-
-    el.querySelectorAll('[data-join]').forEach((b) => {
+    seatEls = Array.from(seatsEl.querySelectorAll('[data-seat-anchor]'));
+    seatsEl.querySelectorAll('[data-join]').forEach((b) => {
       b.onclick = () => {
         sounds.chip();
         socket.emit('bj:join', { seatIdx: Number(b.dataset.join) });
@@ -263,7 +221,7 @@ export function mountBlackjackView({ container, socket, user }) {
 
     const idx = mySeatIdx();
     if (idx === -1) {
-      dock.innerHTML = `<span class="casino-dock-hint">Pulsa <strong>Unirse</strong> en cualquier asiento de la mesa para entrar con <strong>+1000 €</strong>.</span>`;
+      dock.innerHTML = `<span class="casino-dock-hint">Pulsa <strong>+ Unirse</strong> en cualquier asiento de la mesa 3D para sentarte en POV con <strong>+1000 €</strong>.</span>`;
       return;
     }
 
@@ -272,7 +230,7 @@ export function mountBlackjackView({ container, socket, user }) {
     if (state.phase === 'betting') {
       if (s.betLocked) {
         dock.innerHTML = `
-          <span class="casino-dock-hint">Apuesta fijada: <strong>${s.pendingBet} €</strong></span>
+          <span class="casino-dock-hint">Apuesta fijada: <strong>${s.pendingBet} €</strong> · ${s.chips} € restantes</span>
           <button class="cbtn ghost" id="bjLeave">Levantarse</button>
         `;
         dock.querySelector('#bjLeave').onclick = () => socket.emit('bj:leave');
@@ -350,7 +308,7 @@ export function mountBlackjackView({ container, socket, user }) {
     }
 
     dock.innerHTML = `
-      <span class="casino-dock-hint">${s.leaving ? 'Saldrás al terminar la mano.' : 'Esperando al resto de la ronda...'}</span>
+      <span class="casino-dock-hint"><strong>${escapeHtml(s.username)}</strong> · ${s.chips} € · ${s.leaving ? 'Saldrás al terminar la mano.' : 'Esperando al resto de la ronda...'}</span>
       ${!s.leaving ? `<button class="cbtn ghost" id="bjLeave">Levantarse</button>` : ''}
     `;
     const lv = dock.querySelector('#bjLeave');
@@ -378,9 +336,8 @@ export function mountBlackjackView({ container, socket, user }) {
 
     container.querySelector('#bjMsg').textContent = state.message || '';
     updateDealerMood(next, dealtNew);
-    renderDealer();
-    prevDealerLen = next.dealer?.cards?.length || 0;
-    renderSeats();
+    stage3d.syncBlackjackState(next, mySeatIdx(), dealtNew);
+    renderProjectedUI();
     renderDock();
     updateTimer();
   }
@@ -395,7 +352,7 @@ export function mountBlackjackView({ container, socket, user }) {
   return {
     destroy() {
       clearInterval(timerId);
-      crupier.destroy();
+      stage3d.destroy();
       socket.off('bj:state', onState);
       socket.emit('bj:unwatch');
     },

@@ -22,6 +22,12 @@ const io = new Server(server, {
 });
 
 app.use(express.json());
+
+// Los GLB se cargan directamente desde R2 en el navegador (o mediante el proxy
+// de Discord). Esta ruta estática solo se usa como fallback si R2 no está disponible.
+app.use('/models', express.static(path.join(__dirname, '../dist/models'), {
+  maxAge: '24h',
+}));
 app.use(express.static(path.join(__dirname, '../dist')));
 
 const PORT = process.env.PORT || 3000;

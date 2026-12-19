@@ -34,6 +34,7 @@ function getOrCreateTable(channelId) {
       timer: null,
       message: 'Siéntate para empezar (mínimo 2 jugadores).',
       winnersInfo: [],
+      savedChips: new Map(), // userId -> chips al levantarse (evita farmeo salir/entrar)
     });
   }
   return tables.get(channelId);
@@ -140,7 +141,10 @@ function scheduleNextHand(table, delay = START_DELAY_MS) {
   clearTimer(table);
   // Eliminar jugadores marcados como leaving
   for (let i = 0; i < MAX_SEATS; i++) {
-    if (table.seats[i]?.leaving) table.seats[i] = null;
+    if (table.seats[i]?.leaving) {
+      table.savedChips.set(table.seats[i].userId, table.seats[i].chips);
+      table.seats[i] = null;
+    }
   }
 
   const ready = activeSeatsWithChips(table);
@@ -182,7 +186,10 @@ function postBlind(seat, amount) {
 function startHand(table) {
   clearTimer(table);
   for (let i = 0; i < MAX_SEATS; i++) {
-    if (table.seats[i]?.leaving) table.seats[i] = null;
+    if (table.seats[i]?.leaving) {
+      table.savedChips.set(table.seats[i].userId, table.seats[i].chips);
+      table.seats[i] = null;
+    }
   }
 
   const ready = activeSeatsWithChips(table);
@@ -552,6 +559,7 @@ function handleLeave(socket, user, unwatch = false) {
   if (!s || s.userId !== user?.id) return;
 
   if (table.phase === 'waiting' || table.phase === 'showdown' || !s.inHand) {
+    table.savedChips.set(s.userId, s.chips);
     table.seats[ref.seatIdx] = null;
     broadcast(table);
     return;
@@ -607,12 +615,16 @@ export function registerPoker(socket, ctx) {
       const s = table.seats[existingIdx];
       s.socketId = socket.id;
       s.leaving = false;
-      s.chips += JOIN_BONUS;
-      await storeRef.recordJoinTable(meta.user, 'poker');
+      const canRebuy = s.chips === 0 && !s.inHand;
+      if (canRebuy) {
+        s.chips = JOIN_BONUS;
+        table.savedChips.delete(meta.user.id);
+        await storeRef.recordJoinTable(meta.user, 'poker');
+      }
       socketSeat.set(socket.id, { channelId: meta.channelId, seatIdx: existingIdx });
       if (table.phase === 'waiting') scheduleNextHand(table);
       else broadcast(table);
-      return cb?.({ ok: true, seatIdx: existingIdx });
+      return cb?.({ ok: true, seatIdx: existingIdx, alreadySeated: !canRebuy, rebought: canRebuy });
     }
 
     const idx = Number.isInteger(seatIdx) && seatIdx >= 0 && seatIdx < MAX_SEATS && !table.seats[seatIdx]
@@ -621,7 +633,11 @@ export function registerPoker(socket, ctx) {
     if (idx === -1) return cb?.({ error: 'Mesa llena.' });
 
     const profile = await storeRef.ensureUser(meta.user);
-    await storeRef.recordJoinTable(meta.user, 'poker');
+    const saved = table.savedChips.get(meta.user.id);
+    const isFreshBuyIn = !(Number.isFinite(saved) && saved > 0);
+    const startChips = isFreshBuyIn ? JOIN_BONUS : saved;
+    table.savedChips.delete(meta.user.id);
+    if (isFreshBuyIn) await storeRef.recordJoinTable(meta.user, 'poker');
 
     table.seats[idx] = {
       socketId: socket.id,
@@ -629,7 +645,7 @@ export function registerPoker(socket, ctx) {
       username: meta.user.username,
       avatar: meta.user.avatar || null,
       elo: profile.games.poker.elo,
-      chips: JOIN_BONUS,
+      chips: startChips,
       cards: [],
       inHand: false,
       folded: false,

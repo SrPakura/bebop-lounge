@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { calcElo1v1, calcEloVsHouse, calcEloMultiplayer } from './elo.js';
+import { d1Enabled, d1Query } from './d1.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -56,7 +57,106 @@ function persist() {
   } catch (err) {
     console.error('Error guardando stats.json:', err);
   }
+  scheduleD1Flush();
 }
+
+/* ========================
+   Sincronización con Cloudflare D1
+   (stats.json queda como copia local/fallback)
+   ======================== */
+
+const syncedUsers = new Map(); // userId -> JSON ya guardado en D1
+const syncedChess = new Set(); // ids de partidas ya guardadas en D1
+let d1Ready = false;
+let flushTimer = null;
+let flushing = false;
+let flushAgain = false;
+
+function isBotUser(u) {
+  return Boolean(u?.bot) || String(u?.id || '').startsWith('bot_');
+}
+
+async function loadFromD1() {
+  if (!d1Enabled) return;
+  try {
+    const rows = await d1Query('SELECT id, data FROM users');
+    if (rows.length > 0) {
+      const users = {};
+      for (const r of rows) {
+        users[r.id] = JSON.parse(r.data);
+        syncedUsers.set(r.id, r.data);
+      }
+      db.users = users;
+      const hist = await d1Query('SELECT id, data FROM chess_history ORDER BY ts DESC LIMIT ?', [MAX_CHESS_HISTORY]);
+      db.chessHistory = hist.map((h) => {
+        syncedChess.add(h.id);
+        return JSON.parse(h.data);
+      });
+      console.log(`D1: cargados ${rows.length} usuarios y ${hist.length} partidas.`);
+    } else {
+      console.log('D1 vacía: migrando datos de stats.json...');
+    }
+    d1Ready = true;
+    await flushD1();
+  } catch (err) {
+    d1Ready = false;
+    console.error('D1 no disponible, se usa stats.json local:', err.message);
+  }
+}
+
+async function flushD1() {
+  if (!d1Ready) return;
+  if (flushing) {
+    flushAgain = true;
+    return;
+  }
+  flushing = true;
+  try {
+    do {
+      flushAgain = false;
+      for (const u of Object.values(db.users)) {
+        if (isBotUser(u)) continue;
+        const json = JSON.stringify(u);
+        if (syncedUsers.get(u.id) === json) continue;
+        await d1Query(
+          `INSERT INTO users (id, username, is_bot, data, updated_at) VALUES (?, ?, 0, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET username = excluded.username, data = excluded.data, updated_at = excluded.updated_at`,
+          [u.id, u.username || '', json, Date.now()],
+        );
+        syncedUsers.set(u.id, json);
+      }
+      for (const h of db.chessHistory || []) {
+        if (syncedChess.has(h.id)) continue;
+        await d1Query('INSERT OR IGNORE INTO chess_history (id, ts, data) VALUES (?, ?, ?)', [h.id, h.ts || Date.now(), JSON.stringify(h)]);
+        syncedChess.add(h.id);
+      }
+    } while (flushAgain);
+  } catch (err) {
+    console.error('D1: error sincronizando (se reintentará):', err.message);
+    flushTimer = setTimeout(flushD1, 15_000);
+  } finally {
+    flushing = false;
+  }
+}
+
+function scheduleD1Flush() {
+  if (!d1Ready || flushTimer) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    flushD1();
+  }, 1500);
+}
+
+async function shutdownFlush() {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  await flushD1();
+  process.exit(0);
+}
+process.on('SIGTERM', shutdownFlush);
+process.on('SIGINT', shutdownFlush);
 
 function ensureUserSync(user) {
   if (!db.users[user.id]) {
@@ -106,6 +206,7 @@ function pushRecent(profile, entry) {
 }
 
 load();
+await loadFromD1();
 
 export const store = {
   async ensureUser(user) {

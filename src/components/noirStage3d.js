@@ -1093,16 +1093,15 @@ export function createNoirStage3D(mountEl, { mode = 'poker', onProject = null } 
 
   // Pointer & touch look controls (zero Pointer Lock needed -> works smoothly inside Discord!)
   function onPointerMove(e) {
+    if (!isDragging) return;
     const rect = mountEl.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
     mouseNX = THREE.MathUtils.clamp(((e.clientX - rect.left) / rect.width) * 2 - 1, -1, 1);
     mouseNY = THREE.MathUtils.clamp(((e.clientY - rect.top) / rect.height) * 2 - 1, -1, 1);
-    if (isDragging) {
-      dragYawOffset = THREE.MathUtils.clamp(dragYawOffset - (e.clientX - lastPointerX) * 0.004, -0.75, 0.75);
-      dragPitchOffset = THREE.MathUtils.clamp(dragPitchOffset - (e.clientY - lastPointerY) * 0.003, -0.45, 0.25);
-      lastPointerX = e.clientX;
-      lastPointerY = e.clientY;
-    }
+    dragYawOffset = THREE.MathUtils.clamp(dragYawOffset - (e.clientX - lastPointerX) * 0.004, -0.75, 0.75);
+    dragPitchOffset = THREE.MathUtils.clamp(dragPitchOffset - (e.clientY - lastPointerY) * 0.003, -0.45, 0.25);
+    lastPointerX = e.clientX;
+    lastPointerY = e.clientY;
   }
   function onPointerDown(e) {
     if (e.target !== renderer.domElement) return;
@@ -1112,11 +1111,13 @@ export function createNoirStage3D(mountEl, { mode = 'poker', onProject = null } 
   }
   function onPointerUp() {
     isDragging = false;
+    mouseNX = smoothMouseX;
+    mouseNY = smoothMouseY;
   }
   function onPointerLeave() {
     isDragging = false;
-    mouseNX *= 0.2;
-    mouseNY *= 0.2;
+    mouseNX = smoothMouseX;
+    mouseNY = smoothMouseY;
   }
 
   mountEl.addEventListener('pointermove', onPointerMove);

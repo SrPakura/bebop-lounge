@@ -51,7 +51,7 @@ export function mountBlackjackView({ container, socket, user }) {
         </div>
       </div>
 
-      <div class="noir-pov-hint hidden" id="bjPovHint">Mueve el ratón para mirar la mesa · Abajo: tus cartas</div>
+      <div class="noir-pov-hint hidden" id="bjPovHint">Clic y arrastra para mirar · Abajo: tus cartas</div>
       <div class="noir-hand-badge hidden" id="bjMyScore"></div>
 
       <div class="casino-dock noir-dock" id="bjDock"></div>

@@ -76,7 +76,7 @@ export function mountPokerView({ container, socket, user }) {
         </div>
       </div>
 
-      <div class="noir-pov-hint hidden" id="pkPovHint">Mueve el ratón para mirar la mesa · Abajo: tus cartas</div>
+      <div class="noir-pov-hint hidden" id="pkPovHint">Clic y arrastra para mirar · Abajo: tus cartas</div>
       <div class="noir-hand-badge hidden" id="pkHandName"></div>
 
       <div class="casino-dock pk-dock noir-dock" id="pkDock"></div>

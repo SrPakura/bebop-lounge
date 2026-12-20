@@ -40,8 +40,13 @@ function formatTimeAgo(ts) {
 
 const GAME_LABEL = {
   chess: 'Ajedrez',
+  casino: 'Casino',
   blackjack: 'Blackjack',
   poker: 'Poker',
+  roulette: 'Ruleta',
+  bombparty: 'BombParty',
+  futbolin: 'Futbolín 3D',
+  jenga: 'Jenga 3D',
 };
 
 const RESULT_META = {
@@ -81,24 +86,27 @@ export function mountProfileView({ container, socket, user, updateUserName }) {
   }
 
   function renderGameSummary(key, label, g) {
-    const hasEuro = key === 'blackjack' || key === 'poker';
+    if (!g) g = { elo: 1000, wins: 0, losses: 0, draws: 0, streak: 0, bestStreak: 0 };
+    const isCasino = key === 'casino';
+    const hasDebt = isCasino && (g.debt || 0) > 0;
     return `
       <div class="pf-game-card">
         <div class="pf-game-top">
           <span class="pf-game-name">${label}</span>
-          <span class="pf-elo">${g.elo} <small>ELO</small></span>
+          <span class="pf-elo">${g.elo ?? 1000} <small>ELO</small></span>
         </div>
         <div class="pf-record">
-          <span class="win">${g.wins}V</span>
-          <span class="loss">${g.losses}D</span>
-          <span class="draw">${g.draws}E</span>
+          <span class="win">${g.wins || 0}V</span>
+          <span class="loss">${g.losses || 0}D</span>
+          <span class="draw">${g.draws || 0}E</span>
           <span class="pf-wr">${winrate(g)}</span>
         </div>
         <div class="pf-sub-row">
-          <span>Racha máx: <strong>${g.bestStreak}</strong></span>
-          ${hasEuro
-            ? `<span class="${g.netEuro >= 0 ? 'win' : 'loss'}"><strong>${formatEuro(g.netEuro)}</strong></span>`
-            : `<span>Actual: <strong>${g.streak > 0 ? `+${g.streak}` : g.streak}</strong></span>`}
+          ${isCasino
+            ? `<span>Saldo: <strong>${Math.round(g.balance ?? 0)} €</strong></span>
+               <span class="${hasDebt ? 'loss' : 'win'}"><strong>${hasDebt ? `Deuda: ${Math.round(g.debt)} €` : 'Sin deuda'}</strong></span>`
+            : `<span>Racha máx: <strong>${g.bestStreak || 0}</strong></span>
+               <span>Actual: <strong>${(g.streak || 0) > 0 ? `+${g.streak}` : (g.streak || 0)}</strong></span>`}
         </div>
       </div>
     `;
@@ -189,7 +197,7 @@ export function mountProfileView({ container, socket, user, updateUserName }) {
     // Ranking
     body.innerHTML = `
       <div class="pf-rank-filter">
-        ${['chess', 'blackjack', 'poker']
+        ${['chess', 'casino', 'bombparty', 'futbolin', 'jenga']
           .map((g) => `<button data-rgame="${g}" class="${rankGame === g ? 'active' : ''}">${GAME_LABEL[g]}</button>`)
           .join('')}
       </div>
@@ -230,9 +238,12 @@ export function mountProfileView({ container, socket, user, updateUserName }) {
       return;
     }
 
-    const avgElo = Math.round(
-      (profile.games.chess.elo + profile.games.blackjack.elo + profile.games.poker.elo) / 3
-    );
+    const gChess = profile.games?.chess || { elo: 1000, wins: 0, losses: 0, draws: 0, streak: 0, bestStreak: 0 };
+    const gCasino = profile.casino || { elo: 1000, wins: 0, losses: 0, draws: 0, balance: 5000, debt: 0 };
+    const gBp = profile.games?.bombparty || { elo: 1000, wins: 0, losses: 0, draws: 0, streak: 0, bestStreak: 0 };
+    const gFb = profile.games?.futbolin || { elo: 1000, wins: 0, losses: 0, draws: 0, streak: 0, bestStreak: 0 };
+    const gJg = profile.games?.jenga || { elo: 1000, wins: 0, losses: 0, draws: 0, streak: 0, bestStreak: 0 };
+    const avgElo = Math.round((gChess.elo + gCasino.elo + gBp.elo + gFb.elo + gJg.elo) / 5);
 
     container.innerHTML = `
       <div class="pf-wrap">
@@ -250,10 +261,12 @@ export function mountProfileView({ container, socket, user, updateUserName }) {
           </div>
         </header>
 
-        <section class="pf-games">
-          ${renderGameSummary('chess', 'Ajedrez', profile.games.chess)}
-          ${renderGameSummary('blackjack', 'Blackjack', profile.games.blackjack)}
-          ${renderGameSummary('poker', 'Poker', profile.games.poker)}
+        <section class="pf-games pf-games-5">
+          ${renderGameSummary('chess', 'Ajedrez', gChess)}
+          ${renderGameSummary('casino', 'Casino', gCasino)}
+          ${renderGameSummary('bombparty', 'BombParty', gBp)}
+          ${renderGameSummary('futbolin', 'Futbolín 3D', gFb)}
+          ${renderGameSummary('jenga', 'Jenga 3D', gJg)}
         </section>
 
         <nav class="pf-tabs">

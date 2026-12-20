@@ -4129,3 +4129,16 @@ html, body, #app {
   color: #3d2c1e;
   border-color: rgba(120, 88, 52, 0.35);
 }
+
+/* Perfil actualizado con padding y 5 juegos */
+.pf-wrap {
+  padding: 24px 28px !important;
+  box-sizing: border-box;
+  height: 100%;
+  overflow-y: auto;
+}
+.pf-games-5 {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)) !important;
+  gap: 12px !important;
+}

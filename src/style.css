@@ -4142,3 +4142,52 @@ html, body, #app {
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)) !important;
   gap: 12px !important;
 }
+
+/* Ruleta: apuestas en bloques de 4 (Corners 8:1) */
+.rl-corners-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+}
+.rl-corners-row small {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.58);
+  white-space: nowrap;
+}
+.rl-corners-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(11, minmax(0, 1fr));
+  gap: 2px;
+}
+.rl-corner-btn {
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 9px;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 0;
+}
+.rl-corner-btn:hover { background: rgba(244, 210, 122, 0.25); color: #fff; }
+.rl-corner-btn.has {
+  background: #f4d27a;
+  color: #16100a;
+  border-color: #ffe08a;
+}
+
+/* Poker 2D: cartas de la mesa y rivales reveladas arriba de tus cartas */
+.cas-2d-opps {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cas-2d-opp,
+.cas-2d-board {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}

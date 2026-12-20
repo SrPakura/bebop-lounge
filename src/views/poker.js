@@ -166,18 +166,45 @@ export function mountPokerView({ container, socket, user, navigate }) {
   function renderMyCards2D() {
     const me = mySeatIdx();
     const s = me >= 0 ? state?.seats[me] : null;
-    if (!s || !s.cards?.length || s.cards[0] === null) {
+    const hasBoard = Boolean(state?.board?.length);
+    const hasMine = Boolean(s && s.cards?.length && s.cards[0] !== null);
+    if (!hasMine && !hasBoard) {
       myCards2dEl.classList.add('hidden');
       return;
     }
-    const label = state.myHandName || (s.folded ? 'Retirado' : 'Tus cartas');
+
+    const revealedOpps = (state?.seats || []).filter(
+      (o, idx) => o && idx !== me && o.inHand && !o.folded && o.cards?.length && o.cards[0] !== null
+    );
+
+    const oppsHtml = revealedOpps.length
+      ? `<div class="cas-2d-opps">
+           ${revealedOpps.map((o) => `
+             <div class="cas-2d-opp">
+               <div class="cas-2d-label">${escapeHtml(o.username)}${o.handName ? ` · ${escapeHtml(o.handName)}` : ''}</div>
+               <div class="cas-2d-cards">${o.cards.map((c) => (c ? renderCard(c, { small: true }) : '')).join('')}</div>
+             </div>
+           `).join('')}
+         </div>`
+      : '';
+
+    const boardHtml = hasBoard
+      ? `<div class="cas-2d-board">
+           <div class="cas-2d-label">Mesa</div>
+           <div class="cas-2d-cards">${state.board.map((c) => renderCard(c, { small: true })).join('')}</div>
+         </div>`
+      : '';
+
+    const label = state.myHandName || (s?.folded ? 'Retirado' : 'Tus cartas');
+    const mineHtml = hasMine
+      ? `<div class="cas-2d-group">
+           <div class="cas-2d-label ${state.myHandName ? 'lit' : ''} ${s.folded ? 'folded' : ''}">${escapeHtml(label)}</div>
+           <div class="cas-2d-cards">${s.cards.map((c) => (c ? renderCard(c, { small: false }) : '')).join('')}</div>
+         </div>`
+      : '';
+
     myCards2dEl.classList.remove('hidden');
-    myCards2dEl.innerHTML = `
-      <div class="cas-2d-label ${state.myHandName ? 'lit' : ''} ${s.folded ? 'folded' : ''}">${escapeHtml(label)}</div>
-      <div class="cas-2d-cards">
-        ${s.cards.map((c) => (c ? renderCard(c, { small: false }) : '')).join('')}
-      </div>
-    `;
+    myCards2dEl.innerHTML = `${oppsHtml}${boardHtml}${mineHtml}`;
   }
 
   function renderShowdownBanner() {

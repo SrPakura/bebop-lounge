@@ -93,10 +93,15 @@ export function mountRouletteView({ container, socket, user, navigate }) {
     return draftBets.reduce((s, b) => s + b.amount, 0);
   }
 
+  function betKey(type, value) {
+    return `${type}:${Array.isArray(value) ? value.join(',') : String(value)}`;
+  }
+
   function amountOn(type, value) {
     const list = state?.myLocked ? state.myBets || [] : draftBets;
+    const key = betKey(type, value);
     return list
-      .filter((b) => b.type === type && String(b.value) === String(value))
+      .filter((b) => betKey(b.type, b.value) === key)
       .reduce((s, b) => s + b.amount, 0);
   }
 
@@ -107,9 +112,13 @@ export function mountRouletteView({ container, socket, user, navigate }) {
       return;
     }
     sounds.chip();
-    const existing = draftBets.find((b) => b.type === type && String(b.value) === String(value));
+    const normVal = type === 'corner'
+      ? (Array.isArray(value) ? value : String(value).split(',')).map(Number).sort((a, b) => a - b)
+      : value;
+    const key = betKey(type, normVal);
+    const existing = draftBets.find((b) => betKey(b.type, b.value) === key);
     if (existing) existing.amount += selectedChip;
-    else draftBets.push({ type, value, amount: selectedChip });
+    else draftBets.push({ type, value: normVal, amount: selectedChip });
     renderDock();
   }
 
@@ -191,12 +200,30 @@ export function mountRouletteView({ container, socket, user, navigate }) {
     const zeroAmt = amountOn('number', 0);
     const zeroWin = state?.phase === 'payout' && state.winningNumber === 0;
 
+    // Bloques de 4 (Corners 2×2, paga 8:1)
+    const corners = [];
+    for (let r = 1; r <= 2; r++) {
+      for (let c = 0; c < 11; c++) {
+        const quad = [c * 3 + r, c * 3 + r + 1, (c + 1) * 3 + r, (c + 1) * 3 + r + 1];
+        const amt = amountOn('corner', quad);
+        corners.push(
+          `<button class="rl-corner-btn ${amt > 0 ? 'has' : ''}" data-btype="corner" data-bval="${quad.join(',')}" title="Bloque ${quad.join('-')} (8:1)">
+             ${amt > 0 ? amt : '+'}
+           </button>`
+        );
+      }
+    }
+
     return `
       <div class="rl-table">
         <button class="rl-cell green rl-zero ${zeroWin ? 'winner' : ''}" data-btype="number" data-bval="0">
           <span>0</span>${renderChipTag(zeroAmt)}
         </button>
         <div class="rl-grid">${rows.join('')}</div>
+      </div>
+      <div class="rl-corners-row">
+        <small>Bloques de 4 (8:1):</small>
+        <div class="rl-corners-grid">${corners.join('')}</div>
       </div>
       <div class="rl-outside">
         <button class="rl-out" data-btype="dozen" data-bval="1">1–12 ${renderChipTag(amountOn('dozen', 1))}</button>
@@ -370,7 +397,9 @@ export function mountRouletteView({ container, socket, user, navigate }) {
     if (next.phase === 'spinning' && next.seed && next.seed !== lastSeedSeen) {
       lastSeedSeen = next.seed;
       const resolved = resolveRouletteSeed(next.seed);
-      stage3d.setRouletteSpin({ ...resolved, startedAt: next.spinStartedAt || Date.now() });
+      // Usar reloj local menos elapsed del servidor (evita desfase de reloj entre PCs!)
+      const elapsed = Math.max(0, Math.min(resolved.durationMs, Number(next.spinElapsedMs) || 0));
+      stage3d.setRouletteSpin({ ...resolved, startedAt: Date.now() - elapsed });
       stage3d.setMood('dealing', 1200);
     }
 

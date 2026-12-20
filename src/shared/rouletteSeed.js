@@ -60,6 +60,8 @@ export function payoutMultiplier(bet, winningNumber) {
   switch (bet.type) {
     case 'number':
       return Number(bet.value) === winningNumber ? 36 : 0; // incluye apuesta original (35:1)
+    case 'corner':
+      return Array.isArray(bet.value) && bet.value.map(Number).includes(winningNumber) ? 9 : 0; // bloque de 4 (8:1)
     case 'color':
       return winningNumber !== 0 && bet.value === col ? 2 : 0;
     case 'parity':

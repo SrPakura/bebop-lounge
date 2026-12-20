@@ -124,7 +124,7 @@ export function mountBombpartyView({ container, socket, user }) {
   function renderArena() {
     if (!state) return;
     if (state.dictSize) {
-      rulesEl.textContent = `Español (${state.dictSize.toLocaleString('es-ES')} palabras) · 10s + 0–2s · 3 vidas`;
+      rulesEl.textContent = `Encadenadas (${state.dictSize.toLocaleString('es-ES')} palabras) · 15s + 0–3s por turno · 3 vidas`;
     }
     statusEl.textContent = state.message || '';
 
@@ -139,7 +139,7 @@ export function mountBombpartyView({ container, socket, user }) {
     // Bomba central y sílaba
     const active = state.phase === 'playing';
     bombEl.classList.toggle('active', active);
-    syllableEl.textContent = active ? state.syllable : (state.players.length < 2 ? '💣' : 'LISTO');
+    syllableEl.textContent = active ? (state.syllable || 'LIBRE') : (state.players.length < 2 ? '💣' : 'LISTO');
 
     // Posición circular de los jugadores
     const players = state.players || [];
@@ -253,7 +253,7 @@ export function mountBombpartyView({ container, socket, user }) {
                   autocomplete="off"
                   autocapitalize="none"
                   spellcheck="false"
-                  placeholder="Escribe una palabra con ${escapeHtml(state.syllable)}..."
+                  placeholder="${state.syllable ? `Empieza por ${escapeHtml(state.syllable)}...` : '¡Escribe cualquier palabra!'}"
                   value="${escapeHtml(lastInputVal)}"
                 />
                 <button class="cbtn primary" type="submit">Enviar</button>
@@ -286,7 +286,7 @@ export function mountBombpartyView({ container, socket, user }) {
         } else {
           // Actualizar placeholder sin perder el foco del input
           const inp = dockEl.querySelector('#bpInput');
-          if (inp) inp.placeholder = `Escribe una palabra con ${state.syllable}...`;
+          if (inp) inp.placeholder = state.syllable ? `Empieza por ${state.syllable}...` : '¡Escribe cualquier palabra!';
         }
         return;
       }
@@ -296,7 +296,7 @@ export function mountBombpartyView({ container, socket, user }) {
       const curName = state.players[state.turnIdx]?.username || '';
       dockEl.innerHTML = `
         <div class="bp-wait-box">
-          <span class="casino-dock-hint">Turno de <strong>${escapeHtml(curName)}</strong> · Sílaba: <strong class="bp-syl-inline">${escapeHtml(state.syllable)}</strong></span>
+          <span class="casino-dock-hint">Turno de <strong>${escapeHtml(curName)}</strong> · ${state.syllable ? `Empieza por: <strong class="bp-syl-inline">${escapeHtml(state.syllable)}</strong>` : 'Cualquier palabra'}</span>
           ${alphaHtml}
         </div>
       `;

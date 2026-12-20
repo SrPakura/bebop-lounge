@@ -6,12 +6,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const DICT_PATH = path.resolve(__dirname, '../../data/es-words.txt');
-const BASE_BOMB_MS = 10_000;
-const MAX_BOMB_MS = 20_000;
+const BASE_BOMB_MS = 15_000;
+const MAX_INC_MS = 3_000;
 const START_LIVES = 3;
 const AUTO_START_MS = 4_000;
 const WINNER_SHOW_MS = 4_500;
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz';
+const VOWELS = new Set(['a', 'e', 'i', 'o', 'u']);
 
 function normalizeWord(raw) {
   return String(raw || '')
@@ -23,42 +24,62 @@ function normalizeWord(raw) {
     .replace(/__ENE__/g, 'ñ');
 }
 
-// Cargar diccionario español y precalcular sílabas justas (>= 40 palabras válidas)
+// Cargar diccionario español y contar prefijos para garantizar sílabas encadenables
 const DICT = new Set();
-const SYLLABLES = [];
+const PREFIX_COUNT = new Map();
 
 (function loadDictionary() {
   try {
     const raw = fs.readFileSync(DICT_PATH, 'utf8');
-    const subCount = new Map();
     for (const line of raw.split(/\r?\n/)) {
       const w = line.trim();
       if (!w) continue;
       DICT.add(w);
-      const seenInWord = new Set();
-      for (const len of [2, 3]) {
-        for (let i = 0; i <= w.length - len; i++) {
-          const s = w.slice(i, i + len);
-          if (!seenInWord.has(s)) {
-            seenInWord.add(s);
-            subCount.set(s, (subCount.get(s) || 0) + 1);
-          }
-        }
+      for (let len = 2; len <= Math.min(4, w.length); len++) {
+        const pre = w.slice(0, len);
+        PREFIX_COUNT.set(pre, (PREFIX_COUNT.get(pre) || 0) + 1);
       }
     }
-    for (const [s, count] of subCount.entries()) {
-      if (s.length === 2 && count >= 60) SYLLABLES.push(s);
-      else if (s.length === 3 && count >= 40) SYLLABLES.push(s);
-    }
-    console.log(`BombParty: ${DICT.size} palabras y ${SYLLABLES.length} sílabas cargadas.`);
+    console.log(`BombParty: ${DICT.size} palabras cargadas (modo encadenadas).`);
   } catch (err) {
     console.error('BombParty: error cargando diccionario:', err.message);
   }
 })();
 
-function pickSyllable() {
-  if (!SYLLABLES.length) return 'la';
-  return SYLLABLES[Math.floor(Math.random() * SYLLABLES.length)];
+// Extraer la última sílaba española de forma limpia y jugable
+function extractLastSyllable(word) {
+  if (!word || word.length < 2) return word || '';
+  const n = word.length;
+  // Buscar última vocal
+  let v = n - 1;
+  while (v >= 0 && !VOWELS.has(word[v])) v--;
+  if (v < 0) return word.slice(-2);
+
+  // Retroceder si hay diptongo / vocales seguidas
+  while (v > 0 && VOWELS.has(word[v - 1])) v--;
+
+  // Tomar la consonante de ataque (y grupos clásicos ll, rr, ch, bl, br, cl, cr, dr, fl, fr, gl, gr, pl, pr, tr)
+  let start = v;
+  if (start > 0 && !VOWELS.has(word[start - 1])) {
+    start--;
+    if (start > 0 && !VOWELS.has(word[start - 1])) {
+      const pair = word.slice(start - 1, start + 1);
+      if (['ch', 'll', 'rr', 'bl', 'br', 'cl', 'cr', 'dr', 'fl', 'fr', 'gl', 'gr', 'pl', 'pr', 'tr', 'qu', 'gu'].includes(pair)) {
+        start--;
+      }
+    }
+  }
+
+  let syl = word.slice(start);
+  // Si la sílaba es demasiado larga o hay muy pocas palabras que empiecen por ella, usar fallback de 2 letras
+  if (syl.length >= 2 && (PREFIX_COUNT.get(syl) || 0) >= 8) {
+    return syl;
+  }
+  const last2 = word.slice(-2);
+  if ((PREFIX_COUNT.get(last2) || 0) >= 8) return last2;
+  const last3 = word.slice(-3);
+  if (last3.length === 3 && (PREFIX_COUNT.get(last3) || 0) >= 5) return last3;
+  return last2;
 }
 
 const rooms = new Map(); // channelId -> Room
@@ -154,7 +175,7 @@ function scheduleAutoStart(room) {
 
 function setBombTimer(room, durationMs) {
   clearTimer(room);
-  const clamped = Math.max(1500, Math.min(MAX_BOMB_MS, Math.round(durationMs)));
+  const clamped = Math.max(3000, Math.min(BASE_BOMB_MS + MAX_INC_MS, Math.round(durationMs)));
   room.bombDurationMs = clamped;
   room.deadline = Date.now() + clamped;
   room.timer = setTimeout(() => onBombExplode(room), clamped);
@@ -187,8 +208,8 @@ function startMatch(room) {
   }
 
   room.turnIdx = Math.floor(Math.random() * room.players.length);
-  room.syllable = pickSyllable();
-  room.message = `Turno de ${room.players[room.turnIdx].username}`;
+  room.syllable = ''; // El primer jugador dice CUALQUIER palabra válida
+  room.message = `Turno de ${room.players[room.turnIdx].username} (cualquier palabra)`;
   setBombTimer(room, BASE_BOMB_MS);
   broadcast(room);
 }
@@ -224,10 +245,9 @@ function onBombExplode(room) {
   }
 
   room.turnIdx = nextAliveFrom(room, room.turnIdx);
-  room.syllable = pickSyllable();
+  room.syllable = ''; // Tras explosión, el siguiente empieza cadena libre
   room.lastIncrementMs = 0;
-  room.message = `Turno de ${room.players[room.turnIdx].username}`;
-  // Tras explosión, la bomba vuelve limpia a 10 s
+  room.message = `Turno de ${room.players[room.turnIdx].username} (cualquier palabra)`;
   setBombTimer(room, BASE_BOMB_MS);
   broadcast(room);
 }
@@ -298,7 +318,7 @@ function removeSocket(socket) {
         finishMatch(room, alive[0] ?? -1);
       } else if (room.turnIdx === idx) {
         room.turnIdx = nextAliveFrom(room, idx);
-        room.syllable = pickSyllable();
+        room.syllable = '';
         setBombTimer(room, BASE_BOMB_MS);
         broadcast(room);
       } else {
@@ -412,8 +432,9 @@ export function registerBombparty(socket, ctx) {
 
     const norm = normalizeWord(word);
     if (norm.length < 3) return cb?.({ error: 'Demasiado corta.' });
-    if (!norm.includes(room.syllable)) {
-      return cb?.({ error: `Debe contener "${room.syllable.toUpperCase()}".` });
+    // Si hay sílaba encadenada, la palabra debe EMPEZAR por ella
+    if (room.syllable && !norm.startsWith(room.syllable)) {
+      return cb?.({ error: `Debe empezar por "${room.syllable.toUpperCase()}".` });
     }
     if (room.usedWords.has(norm)) {
       return cb?.({ error: 'Esa palabra ya se usó.' });
@@ -441,24 +462,25 @@ export function registerBombparty(socket, ctx) {
       }
     }
 
-    // Bomba: añadir incremento aleatorio de 0 a 2 segundos al tiempo restante
-    const incMs = Math.round(Math.random() * 2000);
-    const remaining = Math.max(1500, (room.deadline || Date.now()) - Date.now());
-    const nextDuration = Math.min(MAX_BOMB_MS, remaining + incMs);
+    // Siguiente jugador: empieza por la ÚLTIMA SÍLABA de esta palabra
+    const nextSyl = extractLastSyllable(norm);
+    // Bomba individual de 15s por persona + incremento aleatorio de 0 a 3s
+    const incMs = Math.round(Math.random() * MAX_INC_MS);
+    const nextDuration = BASE_BOMB_MS + incMs;
     room.lastIncrementMs = incMs;
 
     room.lastEvent = {
       type: earnedLife ? 'life' : 'ok',
       text: earnedLife
-        ? `${cur.username}: ${norm.toUpperCase()} (+1 vida · +${(incMs / 1000).toFixed(1)}s)`
-        : `${cur.username}: ${norm.toUpperCase()} (+${(incMs / 1000).toFixed(1)}s)`,
+        ? `${cur.username}: ${norm.toUpperCase()} → "${nextSyl.toUpperCase()}" (+1 vida)`
+        : `${cur.username}: ${norm.toUpperCase()} → empieza por "${nextSyl.toUpperCase()}"`,
       userId: cur.userId,
       ts: Date.now(),
     };
 
     room.turnIdx = nextAliveFrom(room, room.turnIdx);
-    room.syllable = pickSyllable();
-    room.message = `Turno de ${room.players[room.turnIdx].username}`;
+    room.syllable = nextSyl;
+    room.message = `Turno de ${room.players[room.turnIdx].username} · Empieza por "${nextSyl.toUpperCase()}"`;
     setBombTimer(room, nextDuration);
     broadcast(room);
     cb?.({ ok: true, incMs, earnedLife });

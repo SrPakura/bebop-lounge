@@ -134,11 +134,11 @@ export function mountJengaView({ container, socket, user }) {
   const woodPhysMat = new CANNON.Material('wood');
   const tablePhysMat = new CANNON.Material('table');
   world.addContactMaterial(new CANNON.ContactMaterial(woodPhysMat, woodPhysMat, {
-    friction: 0.72,
+    friction: 0.22,
     restitution: 0.0,
   }));
   world.addContactMaterial(new CANNON.ContactMaterial(woodPhysMat, tablePhysMat, {
-    friction: 0.90,
+    friction: 0.60,
     restitution: 0.0,
   }));
 
@@ -226,8 +226,8 @@ export function mountJengaView({ container, socket, user }) {
         mass: 0.5,
         material: woodPhysMat,
         shape: blockShape,
-        linearDamping: 0.45,
-        angularDamping: 0.65,
+        linearDamping: 0.35,
+        angularDamping: 0.50,
         sleepSpeedLimit: 0.12,
         sleepTimeLimit: 0.4,
       });

@@ -53,6 +53,7 @@ function serializeTable(table, viewerUserId = null) {
     phase: table.phase,
     seed: table.seed,
     spinStartedAt: table.spinStartedAt,
+    spinElapsedMs: table.spinStartedAt ? Math.max(0, Date.now() - table.spinStartedAt) : 0,
     winningNumber: table.winningNumber,
     winningColor: table.winningColor,
     history: table.history,
@@ -217,6 +218,14 @@ function validateBets(rawBets) {
       const v = Math.floor(Number(b.value));
       if (!Number.isInteger(v) || v < 0 || v > 36) continue;
       valid.push({ type, value: v, amount });
+      total += amount;
+    } else if (type === 'corner') {
+      const arr = Array.isArray(b.value)
+        ? b.value.map((x) => Math.floor(Number(x)))
+        : String(b.value || '').split(',').map((x) => Math.floor(Number(x)));
+      const uniq = Array.from(new Set(arr)).filter((n) => Number.isInteger(n) && n >= 1 && n <= 36).sort((a, b2) => a - b2);
+      if (uniq.length !== 4) continue;
+      valid.push({ type, value: uniq, amount });
       total += amount;
     } else if (type === 'color' && (b.value === 'red' || b.value === 'black')) {
       valid.push({ type, value: b.value, amount });

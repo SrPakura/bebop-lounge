@@ -1,35 +1,28 @@
 import { renderCard } from '../components/cardsView.js';
 import { createNoirStage3D } from '../components/noirStage3d.js';
 import { sounds } from '../sounds.js';
-import { ICONS } from '../icons.js';
 
-const HAND_RANKINGS_GUIDE = [
-  { rank: 1, name: 'Escalera real', desc: '10, J, Q, K y A del mismo palo. ¡Imbatible!', cards: [{ r: 'T', s: 's' }, { r: 'J', s: 's' }, { r: 'Q', s: 's' }, { r: 'K', s: 's' }, { r: 'A', s: 's' }] },
-  { rank: 2, name: 'Escalera de color', desc: '5 cartas seguidas del mismo palo.', cards: [{ r: '5', s: 'h' }, { r: '6', s: 'h' }, { r: '7', s: 'h' }, { r: '8', s: 'h' }, { r: '9', s: 'h' }] },
-  { rank: 3, name: 'Póker', desc: '4 cartas del mismo número/letra.', cards: [{ r: 'K', s: 's' }, { r: 'K', s: 'h' }, { r: 'K', s: 'd' }, { r: 'K', s: 'c' }, { r: '3', s: 's' }] },
-  { rank: 4, name: 'Full house', desc: 'Un trío + una pareja a la vez.', cards: [{ r: 'Q', s: 's' }, { r: 'Q', s: 'h' }, { r: 'Q', s: 'd' }, { r: '7', s: 'c' }, { r: '7', s: 's' }] },
-  { rank: 5, name: 'Color', desc: '5 cartas cualesquiera del mismo palo.', cards: [{ r: '2', s: 'd' }, { r: '5', s: 'd' }, { r: '8', s: 'd' }, { r: 'J', s: 'd' }, { r: 'K', s: 'd' }] },
-  { rank: 6, name: 'Escalera', desc: '5 cartas seguidas de distintos palos (el As vale como 1 en A-2-3-4-5).', cards: [{ r: '4', s: 's' }, { r: '5', s: 'c' }, { r: '6', s: 'h' }, { r: '7', s: 'd' }, { r: '8', s: 's' }] },
-  { rank: 7, name: 'Trío', desc: '3 cartas del mismo número/letra.', cards: [{ r: '9', s: 's' }, { r: '9', s: 'h' }, { r: '9', s: 'd' }, { r: 'Q', s: 'c' }, { r: '2', s: 's' }] },
-  { rank: 8, name: 'Doble pareja', desc: 'Dos parejas diferentes.', cards: [{ r: 'J', s: 's' }, { r: 'J', s: 'd' }, { r: '4', s: 'h' }, { r: '4', s: 'c' }, { r: 'A', s: 's' }] },
-  { rank: 9, name: 'Pareja', desc: '2 cartas iguales.', cards: [{ r: 'A', s: 'h' }, { r: 'A', s: 'c' }, { r: '8', s: 's' }, { r: '5', s: 'd' }, { r: '2', s: 'h' }] },
-  { rank: 10, name: 'Carta alta', desc: 'Si no tienes nada, gana quien tenga la carta más alta.', cards: [{ r: 'A', s: 's' }, { r: 'J', s: 'h' }, { r: '9', s: 'd' }, { r: '6', s: 'c' }, { r: '3', s: 's' }] },
+const HAND_ORDER = [
+  { key: 'escalera real', label: 'Escalera real' },
+  { key: 'escalera de color', label: 'Escalera de color' },
+  { key: 'póker', label: 'Póker' },
+  { key: 'full', label: 'Full' },
+  { key: 'color', label: 'Color' },
+  { key: 'escalera', label: 'Escalera' },
+  { key: 'trío', label: 'Trío' },
+  { key: 'doble pareja', label: 'Doble pareja' },
+  { key: 'pareja', label: 'Pareja' },
+  { key: 'carta alta', label: 'Carta alta' },
 ];
 
-const SUIT_GUIDE = [
-  { s: 's', name: 'Picas', color: 'blk' },
-  { s: 'h', name: 'Corazones', color: 'red' },
-  { s: 'd', name: 'Diamantes', color: 'red' },
-  { s: 'c', name: 'Tréboles', color: 'blk' },
-];
-
-const RANK_ORDER = [
-  { r: '2', label: '2' }, { r: '3', label: '3' }, { r: '4', label: '4' },
-  { r: '5', label: '5' }, { r: '6', label: '6' }, { r: '7', label: '7' },
-  { r: '8', label: '8' }, { r: '9', label: '9' }, { r: 'T', label: '10' },
-  { r: 'J', label: 'J (Sota)' }, { r: 'Q', label: 'Q (Reina)' }, { r: 'K', label: 'K (Rey)' },
-  { r: 'A', label: 'A (As)' },
-];
+const PHASE_META = {
+  waiting: { label: 'ESPERANDO', hint: 'Esperando a otro jugador para repartir' },
+  preflop: { label: 'PRE-FLOP', hint: 'Tus 2 cartas privadas' },
+  flop: { label: 'FLOP', hint: '3 cartas en el centro' },
+  turn: { label: 'TURN', hint: '4ª carta en el centro' },
+  river: { label: 'RIVER', hint: 'Última carta en el centro' },
+  showdown: { label: 'SHOWDOWN', hint: 'Resolviendo ganador...' },
+};
 
 function escapeHtml(str) {
   return String(str || '').replace(/[&<>"']/g, (c) => ({
@@ -41,15 +34,42 @@ function escapeHtml(str) {
   }[c]));
 }
 
-export function mountPokerView({ container, socket, user }) {
+function renderAvatar(u, size = 44) {
+  const initial = escapeHtml((u?.username || '?')[0].toUpperCase());
+  if (u?.avatar && u?.userId && !String(u.userId).startsWith('guest_')) {
+    const url = `https://cdn.discordapp.com/avatars/${u.userId}/${u.avatar}.png?size=128`;
+    return `<span class="pk-win-av" style="width:${size}px;height:${size}px"><img src="${url}" alt="" onerror="this.remove()" /><em>${initial}</em></span>`;
+  }
+  return `<span class="pk-win-av" style="width:${size}px;height:${size}px"><em>${initial}</em></span>`;
+}
+
+function matchHandKey(handName) {
+  if (!handName) return '';
+  const low = handName.toLowerCase();
+  if (low.includes('escalera real')) return 'escalera real';
+  if (low.includes('escalera de color')) return 'escalera de color';
+  if (low.includes('póker') || low.includes('poker')) return 'póker';
+  if (low.includes('full')) return 'full';
+  if (low.includes('color')) return 'color';
+  if (low.includes('escalera')) return 'escalera';
+  if (low.includes('trío') || low.includes('trio')) return 'trío';
+  if (low.includes('doble pareja')) return 'doble pareja';
+  if (low.includes('pareja')) return 'pareja';
+  if (low.includes('carta alta')) return 'carta alta';
+  return '';
+}
+
+export function mountPokerView({ container, socket, user, navigate }) {
   let state = null;
   let raiseDraft = null;
   let prevBoardLen = 0;
   let prevPhase = null;
   let timerId = null;
-  let helpOpen = false;
-  let helpTab = 'how';
   let seatEls = [];
+  let showdownBannerTimer = null;
+  let showBanner = false;
+  let toastErr = '';
+  let toastErrTimer = null;
 
   container.innerHTML = `
     <div class="casino-stage pk-stage noir-3d-stage">
@@ -60,36 +80,50 @@ export function mountPokerView({ container, socket, user }) {
         <div id="pkSeats"></div>
       </div>
 
-      <div class="casino-hud noir-hud">
-        <div class="casino-hud-l">
-          <span class="casino-pill-title">Poker Hold'em</span>
-          <span class="casino-hud-msg" id="pkMsg">Cargando mesa...</span>
-        </div>
-        <div class="casino-hud-r">
-          <span class="pk-blinds" title="Apuestas obligatorias para empezar cada mano">Ciegas 10 / 20 €</span>
-          <span class="casino-timer hidden" id="pkTimer"></span>
-          <button class="pk-help-btn" id="pkHelpBtn" title="Cómo jugar y combinaciones">
-            <span class="pk-help-ic">${ICONS.helpCircle}</span>
-            <span>Ayuda</span>
-          </button>
-          <button class="bj-top-btn" id="pkMute" title="Sonido">${sounds.isMuted() ? ICONS.volumeOff : ICONS.volumeOn}</button>
-        </div>
-      </div>
+      <!-- Barra superior limpia con jerarquía de jugadas -->
+      <div class="pk-rank-bar" id="pkRankBar"></div>
 
-      <div class="noir-pov-hint hidden" id="pkPovHint">Clic y arrastra para mirar · Abajo: tus cartas</div>
-      <div class="noir-hand-badge hidden" id="pkHandName"></div>
+      <!-- Timer discreto arriba a la derecha cuando hay turno activo -->
+      <span class="casino-timer pk-corner-timer hidden" id="pkTimer"></span>
 
+      <!-- Cartas 2D en la esquina inferior izquierda -->
+      <div class="cas-2d-hand hidden" id="pkMyCards2d"></div>
+
+      <!-- Banner central de ganador y desglose de dinero/ELO -->
+      <div class="pk-showdown-banner hidden" id="pkShowdownBanner"></div>
+
+      <!-- Aviso flotante de error -->
+      <div class="cas-inline-err hidden" id="pkErr"></div>
+
+      <!-- Dock inferior amigable -->
       <div class="casino-dock pk-dock noir-dock" id="pkDock"></div>
-
-      <div class="pk-help-overlay hidden" id="pkHelpOverlay"></div>
     </div>
   `;
 
   const stageMount = container.querySelector('#pkStage3d');
   const potFloatEl = container.querySelector('#pkPotFloat');
   const seatsEl = container.querySelector('#pkSeats');
-  const povHintEl = container.querySelector('#pkPovHint');
-  const handNameEl = container.querySelector('#pkHandName');
+  const rankBarEl = container.querySelector('#pkRankBar');
+  const myCards2dEl = container.querySelector('#pkMyCards2d');
+  const bannerEl = container.querySelector('#pkShowdownBanner');
+  const errEl = container.querySelector('#pkErr');
+
+  function showErr(msg) {
+    toastErr = msg || '';
+    if (!toastErr) {
+      errEl.classList.add('hidden');
+      return;
+    }
+    errEl.textContent = toastErr;
+    errEl.classList.remove('hidden');
+    clearTimeout(toastErrTimer);
+    toastErrTimer = setTimeout(() => errEl.classList.add('hidden'), 3200);
+  }
+
+  function mySeatIdx() {
+    if (!state) return -1;
+    return state.seats.findIndex((s) => s?.userId === user.id);
+  }
 
   const stage3d = createNoirStage3D(stageMount, {
     mode: 'poker',
@@ -101,7 +135,6 @@ export function mountPokerView({ container, socket, user }) {
           potFloatEl.style.transform = `translate(-50%, -50%) translate(${proj.pot.x}px, ${proj.pot.y}px)`;
         }
       }
-      povHintEl.classList.toggle('hidden', !proj.inPov);
       const me = mySeatIdx();
       for (let i = 0; i < seatEls.length; i++) {
         const el = seatEls[i];
@@ -120,147 +153,62 @@ export function mountPokerView({ container, socket, user }) {
     },
   });
 
-  container.querySelector('#pkMute').onclick = (e) => {
-    e.currentTarget.innerHTML = sounds.toggleMute() ? ICONS.volumeOff : ICONS.volumeOn;
-  };
-
-  container.querySelector('#pkHelpBtn').onclick = () => {
-    helpOpen = !helpOpen;
-    renderHelpModal();
-  };
-
-  function onKeyDown(e) {
-    if (e.key === 'Escape' && helpOpen) {
-      helpOpen = false;
-      renderHelpModal();
-    }
+  function renderRankBar() {
+    const activeKey = matchHandKey(state?.myHandName || '');
+    rankBarEl.innerHTML = HAND_ORDER
+      .map((item, idx) => {
+        const isLit = activeKey && activeKey === item.key;
+        return `<span class="pk-rb-item ${isLit ? 'active' : ''}">${item.label}</span>${idx < HAND_ORDER.length - 1 ? '<span class="pk-rb-sep">&gt;</span>' : ''}`;
+      })
+      .join('');
   }
-  window.addEventListener('keydown', onKeyDown);
 
-  function renderHelpModal() {
-    const overlay = container.querySelector('#pkHelpOverlay');
-    if (!overlay) return;
-    overlay.classList.toggle('hidden', !helpOpen);
-    if (!helpOpen) return;
-
-    const myHand = (state?.myHandName || '').toLowerCase();
-
-    let bodyHtml = '';
-    if (helpTab === 'how') {
-      bodyHtml = `
-        <div class="pk-guide-section">
-          <h4>Objetivo en 1 frase</h4>
-          <p>Consigue la <strong>mejor jugada de 5 cartas</strong> juntando tus <strong>2 cartas secretas</strong> con las <strong>5 cartas del centro</strong> (que comparten todos).</p>
-        </div>
-        <div class="pk-guide-section">
-          <h4>Las 4 rondas de una mano</h4>
-          <ol class="pk-guide-steps">
-            <li><strong>Pre-flop:</strong> solo tienes tus 2 cartas. Empieza la primera apuesta.</li>
-            <li><strong>Flop:</strong> salen <strong>3 cartas</strong> al centro.</li>
-            <li><strong>Turn:</strong> sale <strong>1 carta más</strong> (4 en total).</li>
-            <li><strong>River:</strong> sale la <strong>última carta</strong> (5 en total).</li>
-            <li><strong>Showdown:</strong> los que siguen muestran sus cartas y <strong>gana el bote la mejor combinación</strong>.</li>
-          </ol>
-        </div>
-        <div class="pk-guide-section">
-          <h4>¿Qué hace cada botón?</h4>
-          <div class="pk-guide-grid">
-            <div class="pk-guide-chip"><strong>Pasar</strong><span>No pones dinero y sigues jugando (solo si nadie ha apostado).</span></div>
-            <div class="pk-guide-chip"><strong>Igualar</strong><span>Pones exactamente lo mismo que la apuesta actual para seguir dentro.</span></div>
-            <div class="pk-guide-chip"><strong>Apostar / Subir</strong><span>Pones más dinero que el resto. Si no igualan, te llevas el bote.</span></div>
-            <div class="pk-guide-chip"><strong>Retirarse</strong><span>Abandonas esta mano. Pierdes lo ya apostado, pero no arriesgas más.</span></div>
-            <div class="pk-guide-chip"><strong>All-in</strong><span>Apuestas todo tu dinero.</span></div>
-          </div>
-        </div>
-        <div class="pk-guide-section">
-          <h4>¿Qué son D, SB y BB?</h4>
-          <div class="pk-guide-roles">
-            <div><span class="pk-role-dot d">D</span> <strong>Repartidor (Dealer):</strong> solo marca el orden de turno (va rotando cada mano).</div>
-            <div><span class="pk-role-dot sb">SB</span> <strong>Ciega pequeña (10 €):</strong> apuesta obligatoria inicial del primero a la izquierda de D.</div>
-            <div><span class="pk-role-dot bb">BB</span> <strong>Ciega grande (20 €):</strong> apuesta obligatoria doble del siguiente. Hace que siempre haya bote.</div>
-          </div>
-        </div>
-      `;
-    } else if (helpTab === 'hands') {
-      bodyHtml = `
-        <p class="pk-guide-intro">Ordenadas de <strong>la más fuerte (#1)</strong> a <strong>la más débil (#10)</strong>. Si tu mano actual coincide con una, se resalta en azul.</p>
-        <div class="pk-hand-list">
-          ${HAND_RANKINGS_GUIDE.map((h) => {
-            const isMine = myHand && myHand.includes(h.name.toLowerCase());
-            return `
-              <div class="pk-hand-item ${isMine ? 'mine' : ''}">
-                <div class="pk-hand-meta">
-                  <span class="pk-hand-num">#${h.rank}</span>
-                  <div>
-                    <strong>${h.name}${isMine ? ' · TU MANO' : ''}</strong>
-                    <small>${h.desc}</small>
-                  </div>
-                </div>
-                <div class="pk-hand-cards">
-                  ${h.cards.map((c) => renderCard(c, { small: true })).join('')}
-                </div>
-              </div>
-            `;
-          }).join('')}
-        </div>
-      `;
-    } else {
-      bodyHtml = `
-        <div class="pk-guide-section">
-          <h4>Orden de valor (de menor a mayor)</h4>
-          <div class="pk-rank-strip">
-            ${RANK_ORDER.map((x) => `<div class="pk-rank-pill"><b>${x.r === 'T' ? '10' : x.r}</b><span>${x.label}</span></div>`).join('')}
-          </div>
-          <p class="pk-guide-note"><strong>Truco del As:</strong> es la carta más alta, pero también puede valer como <strong>1</strong> en <code>A - 2 - 3 - 4 - 5</code>.</p>
-        </div>
-        <div class="pk-guide-section">
-          <h4>Los 4 palos (valen todos lo mismo)</h4>
-          <div class="pk-suit-grid">
-            ${SUIT_GUIDE.map((x) => `<div class="pk-suit-card ${x.color}">${renderCard({ r: 'A', s: x.s }, { small: true })}<strong>${x.name}</strong></div>`).join('')}
-          </div>
-        </div>
-      `;
+  function renderMyCards2D() {
+    const me = mySeatIdx();
+    const s = me >= 0 ? state?.seats[me] : null;
+    if (!s || !s.cards?.length || s.cards[0] === null) {
+      myCards2dEl.classList.add('hidden');
+      return;
     }
-
-    overlay.innerHTML = `
-      <div class="pk-help-modal" role="dialog" aria-label="Guía de Poker">
-        <div class="pk-help-head">
-          <div class="pk-help-title">
-            <span class="pk-help-ic">${ICONS.helpCircle}</span>
-            <h3>Guía rápida de Poker</h3>
-          </div>
-          <button type="button" class="ch-icon-btn" id="pkHelpClose" title="Cerrar">${ICONS.x}</button>
-        </div>
-        <div class="pk-help-tabs">
-          <button type="button" class="${helpTab === 'how' ? 'active' : ''}" data-htab="how">¿Cómo se juega?</button>
-          <button type="button" class="${helpTab === 'hands' ? 'active' : ''}" data-htab="hands">Combinaciones</button>
-          <button type="button" class="${helpTab === 'cards' ? 'active' : ''}" data-htab="cards">Cartas y palos</button>
-        </div>
-        <div class="pk-help-body">${bodyHtml}</div>
+    const label = state.myHandName || (s.folded ? 'Retirado' : 'Tus cartas');
+    myCards2dEl.classList.remove('hidden');
+    myCards2dEl.innerHTML = `
+      <div class="cas-2d-label ${state.myHandName ? 'lit' : ''} ${s.folded ? 'folded' : ''}">${escapeHtml(label)}</div>
+      <div class="cas-2d-cards">
+        ${s.cards.map((c) => (c ? renderCard(c, { small: false }) : '')).join('')}
       </div>
     `;
-
-    overlay.onclick = (e) => {
-      if (e.target === overlay) {
-        helpOpen = false;
-        renderHelpModal();
-      }
-    };
-    overlay.querySelector('#pkHelpClose').onclick = () => {
-      helpOpen = false;
-      renderHelpModal();
-    };
-    overlay.querySelectorAll('[data-htab]').forEach((b) => {
-      b.onclick = () => {
-        helpTab = b.dataset.htab;
-        renderHelpModal();
-      };
-    });
   }
 
-  function mySeatIdx() {
-    if (!state) return -1;
-    return state.seats.findIndex((s) => s?.userId === user.id);
+  function renderShowdownBanner() {
+    if (!showBanner || !state?.winnersInfo?.length) {
+      bannerEl.classList.add('hidden');
+      return;
+    }
+    const w = state.winnersInfo[0];
+    const rows = state.roundSummary || [];
+    bannerEl.classList.remove('hidden');
+    bannerEl.innerHTML = `
+      <div class="pk-sb-head">
+        ${renderAvatar(w, 46)}
+        <div>
+          <div class="pk-sb-title"><strong>${escapeHtml(w.username)}</strong> ha ganado con <span>${escapeHtml(w.handName)}</span></div>
+          <small>Bote: ${w.amount} €</small>
+        </div>
+      </div>
+      ${rows.length
+        ? `<div class="pk-sb-rows">
+             ${rows.map((r) => `
+               <div class="pk-sb-row ${r.won ? 'win' : r.netEuro < 0 ? 'loss' : ''}">
+                 <span class="pk-sb-name">${escapeHtml(r.username)}</span>
+                 <span class="pk-sb-hand">${escapeHtml(r.handName || '')}</span>
+                 <span class="pk-sb-euro">${r.netEuro >= 0 ? '+' : ''}${r.netEuro} €</span>
+                 <span class="pk-sb-elo">${r.eloDelta >= 0 ? '+' : ''}${r.eloDelta} ELO</span>
+               </div>
+             `).join('')}
+           </div>`
+        : ''}
+    `;
   }
 
   function updateDealerMood(next, dealtBoard) {
@@ -276,40 +224,29 @@ export function mountPokerView({ container, socket, user }) {
       return;
     }
     const anyAllIn = next.seats.some((s) => s?.lastAction && /all-in/i.test(s.lastAction));
-    if (dealtBoard) {
-      stage3d.setMood('dealing', 950);
-    } else if (anyAllIn && prev === next.phase) {
-      stage3d.setMood('shock', 1800);
-    } else if (next.turnIdx === mySeatIdx()) {
-      stage3d.setMood('smirk');
-    } else {
-      stage3d.setMood('thinking');
-    }
+    if (dealtBoard) stage3d.setMood('dealing', 950);
+    else if (anyAllIn && prev === next.phase) stage3d.setMood('shock', 1800);
+    else if (next.turnIdx === mySeatIdx()) stage3d.setMood('smirk');
+    else stage3d.setMood('thinking');
   }
 
   function renderProjectedUI() {
-    const phaseLabels = {
-      waiting: 'ESPERANDO',
-      preflop: 'PRE-FLOP',
-      flop: 'FLOP',
-      turn: 'TURN',
-      river: 'RIVER',
-      showdown: 'SHOWDOWN',
-    };
-    potFloatEl.innerHTML = `<span class="noir-pot-phase">${phaseLabels[state.phase] || ''}</span><strong>BOTE ${state.pot} €</strong>`;
-
-    handNameEl.classList.toggle('hidden', !state.myHandName);
-    handNameEl.textContent = state.myHandName ? `Tu jugada: ${state.myHandName}` : '';
+    const pm = PHASE_META[state.phase] || { label: '', hint: '' };
+    potFloatEl.innerHTML = `<span class="noir-pot-phase">${pm.label}</span><strong>BOTE ${state.pot} €</strong>`;
 
     const me = mySeatIdx();
+    const amSeated = me !== -1;
+
     seatsEl.innerHTML = state.seats
       .map((s, idx) => {
         if (!s) {
+          // Una vez sentado, NO mostrar botones "+ Unirse" en los demás asientos
+          if (amSeated) return `<div class="noir-seat-anchor empty" data-seat-anchor="${idx}"></div>`;
           return `
             <div class="noir-seat-anchor empty" data-seat-anchor="${idx}">
               <button class="noir-join-btn" data-join="${idx}">
                 <span>+ Unirse</span>
-                <small>+1000 €</small>
+                <small>Usar saldo</small>
               </button>
             </div>
           `;
@@ -318,7 +255,6 @@ export function mountPokerView({ container, socket, user }) {
         const isMe = idx === me;
         const isTurn = state.turnIdx === idx && state.phase !== 'showdown' && state.phase !== 'waiting';
         const isD = state.dealerIdx === idx;
-        const res = s.lastResult;
         const hasAmt = s.lastAction && /€/.test(s.lastAction);
         const badge = s.handName
           ? `<span class="noir-badge hand">${escapeHtml(s.handName)}</span>`
@@ -330,11 +266,6 @@ export function mountPokerView({ container, socket, user }) {
 
         return `
           <div class="noir-seat-anchor filled ${isMe ? 'me' : ''} ${isTurn ? 'turn' : ''} ${s.folded ? 'folded' : ''}" data-seat-anchor="${idx}">
-            ${res
-              ? `<div class="noir-outcome ${res.netEuro > 0 ? 'win' : res.netEuro < 0 ? 'loss' : 'push'}">
-                   ${res.netEuro >= 0 ? '+' : ''}${res.netEuro} € · ${res.eloDelta >= 0 ? '+' : ''}${res.eloDelta} ELO
-                 </div>`
-              : ''}
             <div class="noir-tag">
               <strong>${escapeHtml(s.username)}${isD ? ' <em class="noir-d">D</em>' : ''}</strong>
               <span>${s.chips} €</span>
@@ -349,7 +280,9 @@ export function mountPokerView({ container, socket, user }) {
     seatsEl.querySelectorAll('[data-join]').forEach((b) => {
       b.onclick = () => {
         sounds.chip();
-        socket.emit('pk:join', { seatIdx: Number(b.dataset.join) });
+        socket.emit('pk:join', { seatIdx: Number(b.dataset.join) }, (res) => {
+          if (res?.error) showErr(res.error);
+        });
       };
     });
   }
@@ -357,24 +290,28 @@ export function mountPokerView({ container, socket, user }) {
   function renderDock() {
     const dock = container.querySelector('#pkDock');
     const idx = mySeatIdx();
+    const pm = PHASE_META[state.phase] || { label: '', hint: '' };
 
     if (idx === -1) {
-      dock.innerHTML = `<span class="casino-dock-hint">Pulsa <strong>+ Unirse</strong> en un asiento de la mesa 3D para sentarte en POV con <strong>+1000 €</strong>.</span>`;
+      dock.innerHTML = `
+        <span class="pk-phase-chip">${pm.label}</span>
+        <span class="casino-dock-hint">Pulsa <strong>+ Unirse</strong> en un asiento libre para entrar con tu saldo del casino.</span>
+        <button class="cbtn ghost" id="pkToLobby">Lobby</button>
+      `;
+      dock.querySelector('#pkToLobby').onclick = () => navigate('casino');
       return;
     }
 
     const s = state.seats[idx];
+    const inActiveHand = s.inHand && !s.folded && state.phase !== 'waiting' && state.phase !== 'showdown';
 
-    if (s.chips === 0 && !s.inHand) {
+    if (s.chips < 20 && !s.inHand) {
       dock.innerHTML = `
-        <span class="casino-dock-hint">Te quedaste sin fichas.</span>
-        <button class="cbtn primary" id="pkRebuy">Recargar +1000 €</button>
+        <span class="casino-dock-hint">Te quedaste sin saldo suficiente para jugar.</span>
+        <button class="cbtn primary" id="pkGoLoan">Pedir préstamo en Casino</button>
         <button class="cbtn ghost" id="pkLeave">Levantarse</button>
       `;
-      dock.querySelector('#pkRebuy').onclick = () => {
-        sounds.chip();
-        socket.emit('pk:join', { seatIdx: idx });
-      };
+      dock.querySelector('#pkGoLoan').onclick = () => navigate('casino');
       dock.querySelector('#pkLeave').onclick = () => socket.emit('pk:leave');
       return;
     }
@@ -392,10 +329,6 @@ export function mountPokerView({ container, socket, user }) {
       const halfPot = Math.min(maxTotal, Math.max(minTotal, Math.round((state.currentBet + state.pot * 0.5) / 10) * 10));
       const fullPot = Math.min(maxTotal, Math.max(minTotal, state.currentBet + state.pot));
 
-      const helperMsg = toCall === 0
-        ? `Tu turno (${s.chips} €): <strong>Pasar</strong> gratis o <strong>Apostar</strong>.`
-        : `Tu turno (${s.chips} €): <strong>${toCall} €</strong> para igualar.`;
-
       const raiseLabel = () => (raiseDraft >= maxTotal
         ? `All-in (${maxTotal} €)`
         : state.currentBet === 0
@@ -404,22 +337,25 @@ export function mountPokerView({ container, socket, user }) {
 
       dock.innerHTML = `
         <div class="pk-actions-wrap">
-          <div class="pk-helper-bar">${helperMsg}</div>
+          <div class="pk-helper-bar">
+            <span class="pk-phase-chip">${pm.label}</span>
+            <span>${toCall === 0 ? 'Es tu turno · puedes pasar gratis o apostar' : `Es tu turno · <strong>${toCall} €</strong> para seguir`}</span>
+          </div>
           <div class="casino-actions">
             ${toCall === 0
               ? `<button class="cbtn with-sub" id="pkCheck"><span>Pasar</span><small>Gratis</small></button>`
               : `<button class="cbtn with-sub" id="pkCall"><span>${s.chips <= toCall ? `All-in ${s.chips} €` : `Igualar ${toCall} €`}</span><small>Seguir</small></button>`}
-            <button class="cbtn danger-soft with-sub" id="pkFold"><span>Retirarse</span><small>Fold</small></button>
             ${canRaise
-              ? `<button class="cbtn primary with-sub" id="pkRaise"><span id="pkRaiseTxt">${raiseLabel()}</span><small>Subir</small></button>`
+              ? `<button class="cbtn primary with-sub" id="pkRaise"><span id="pkRaiseTxt">${raiseLabel()}</span><small>Subir apuesta</small></button>`
               : ''}
+            <button class="cbtn danger-soft with-sub" id="pkFold"><span>Retirarse</span><small>Abandonar mano</small></button>
           </div>
           ${canRaise && maxTotal > minTotal
             ? `<div class="pk-raise-bar">
                  <input type="range" id="pkSlider" min="${minTotal}" max="${maxTotal}" step="10" value="${raiseDraft}" />
                  <button class="pchip-btn" id="pkHalf">½ Bote</button>
                  <button class="pchip-btn" id="pkFull">Bote</button>
-                 <button class="pchip-btn" id="pkAllIn">All-in</button>
+                 <button class="pchip-btn" id="pkAllIn">Todo</button>
                </div>`
             : ''}
         </div>
@@ -452,12 +388,19 @@ export function mountPokerView({ container, socket, user }) {
       return;
     }
 
+    const statusMsg = state.phase === 'waiting'
+      ? (state.message || 'Esperando a al menos 2 jugadores...')
+      : state.message || pm.hint;
+
     dock.innerHTML = `
-      <span class="casino-dock-hint"><strong>${escapeHtml(s.username)}</strong> · ${s.chips} € · ${s.leaving ? 'Saldrás al terminar la mano.' : state.phase === 'waiting' ? 'Esperando al menos 2 jugadores...' : 'Esperando tu turno...'}</span>
-      ${!s.leaving ? `<button class="cbtn ghost" id="pkLeave">Levantarse</button>` : ''}
+      <span class="pk-phase-chip">${pm.label}</span>
+      <span class="casino-dock-hint"><strong>${s.chips} €</strong> · ${escapeHtml(statusMsg)}</span>
+      ${!inActiveHand && !s.leaving
+        ? `<button class="cbtn ghost" id="pkLeave">Levantarse</button>`
+        : ''}
     `;
     const lv = dock.querySelector('#pkLeave');
-    if (lv) lv.onclick = () => socket.emit('pk:leave');
+    if (lv) lv.onclick = () => socket.emit('pk:leave', null, (res) => { if (res?.error) showErr(res.error); });
   }
 
   function updateTimer() {
@@ -476,16 +419,30 @@ export function mountPokerView({ container, socket, user }) {
     const dealtBoard = Boolean(state && next.board.length > prevBoardLen);
     if (dealtBoard) sounds.card();
     if (!state || next.turnIdx !== state.turnIdx) raiseDraft = null;
+
+    const enteredShowdown = next.phase === 'showdown' && prevPhase !== 'showdown' && next.winnersInfo?.length;
     state = next;
 
-    container.querySelector('#pkMsg').textContent = state.message || '';
+    if (enteredShowdown) {
+      showBanner = true;
+      clearTimeout(showdownBannerTimer);
+      showdownBannerTimer = setTimeout(() => {
+        showBanner = false;
+        renderShowdownBanner();
+      }, 3600);
+    } else if (next.phase !== 'showdown') {
+      showBanner = false;
+    }
+
     updateDealerMood(next, dealtBoard);
     stage3d.syncPokerState(next, mySeatIdx(), dealtBoard);
+    renderRankBar();
+    renderMyCards2D();
+    renderShowdownBanner();
     renderProjectedUI();
     prevBoardLen = next.board.length;
     renderDock();
     updateTimer();
-    if (helpOpen && helpTab === 'hands') renderHelpModal();
   }
 
   socket.on('pk:state', onState);
@@ -498,7 +455,8 @@ export function mountPokerView({ container, socket, user }) {
   return {
     destroy() {
       clearInterval(timerId);
-      window.removeEventListener('keydown', onKeyDown);
+      clearTimeout(showdownBannerTimer);
+      clearTimeout(toastErrTimer);
       stage3d.destroy();
       socket.off('pk:state', onState);
       socket.emit('pk:unwatch');

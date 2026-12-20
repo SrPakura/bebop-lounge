@@ -1,7 +1,6 @@
-import { renderPokerChipSvg } from '../components/cardsView.js';
+import { renderCard, renderPokerChipSvg } from '../components/cardsView.js';
 import { createNoirStage3D } from '../components/noirStage3d.js';
 import { sounds } from '../sounds.js';
-import { ICONS } from '../icons.js';
 
 const CHIP_AMOUNTS = [10, 25, 50, 100, 250];
 
@@ -23,13 +22,14 @@ const HAND_BADGE = {
   bust: { txt: 'PASADO', cls: 'loss' },
 };
 
-export function mountBlackjackView({ container, socket, user }) {
+export function mountBlackjackView({ container, socket, user, navigate }) {
   let state = null;
   let draftBet = 0;
   let prevCardCount = 0;
   let prevPhase = null;
   let timerId = null;
   let seatEls = [];
+  let toastErrTimer = null;
 
   container.innerHTML = `
     <div class="casino-stage bj-stage noir-3d-stage">
@@ -40,19 +40,13 @@ export function mountBlackjackView({ container, socket, user }) {
         <div id="bjSeats"></div>
       </div>
 
-      <div class="casino-hud noir-hud">
-        <div class="casino-hud-l">
-          <span class="casino-pill-title">Blackjack</span>
-          <span class="casino-hud-msg" id="bjMsg">Cargando mesa...</span>
-        </div>
-        <div class="casino-hud-r">
-          <span class="casino-timer hidden" id="bjTimer"></span>
-          <button class="bj-top-btn" id="bjMute" title="Sonido">${sounds.isMuted() ? ICONS.volumeOff : ICONS.volumeOn}</button>
-        </div>
-      </div>
+      <!-- Solo timer discreto arriba a la derecha cuando corre reloj -->
+      <span class="casino-timer pk-corner-timer hidden" id="bjTimer"></span>
 
-      <div class="noir-pov-hint hidden" id="bjPovHint">Clic y arrastra para mirar · Abajo: tus cartas</div>
-      <div class="noir-hand-badge hidden" id="bjMyScore"></div>
+      <!-- Cartas 2D en la esquina inferior izquierda -->
+      <div class="cas-2d-hand hidden" id="bjMyCards2d"></div>
+
+      <div class="cas-inline-err hidden" id="bjErr"></div>
 
       <div class="casino-dock noir-dock" id="bjDock"></div>
     </div>
@@ -61,8 +55,21 @@ export function mountBlackjackView({ container, socket, user }) {
   const stageMount = container.querySelector('#bjStage3d');
   const dealerScoreEl = container.querySelector('#bjDealerScore');
   const seatsEl = container.querySelector('#bjSeats');
-  const povHintEl = container.querySelector('#bjPovHint');
-  const myScoreEl = container.querySelector('#bjMyScore');
+  const myCards2dEl = container.querySelector('#bjMyCards2d');
+  const errEl = container.querySelector('#bjErr');
+
+  function showErr(msg) {
+    if (!msg) return;
+    errEl.textContent = msg;
+    errEl.classList.remove('hidden');
+    clearTimeout(toastErrTimer);
+    toastErrTimer = setTimeout(() => errEl.classList.add('hidden'), 3200);
+  }
+
+  function mySeatIdx() {
+    if (!state) return -1;
+    return state.seats.findIndex((s) => s?.userId === user.id);
+  }
 
   const stage3d = createNoirStage3D(stageMount, {
     mode: 'blackjack',
@@ -74,7 +81,6 @@ export function mountBlackjackView({ container, socket, user }) {
           dealerScoreEl.style.transform = `translate(-50%, -50%) translate(${proj.dealer.x}px, ${proj.dealer.y}px)`;
         }
       }
-      povHintEl.classList.toggle('hidden', !proj.inPov);
       const me = mySeatIdx();
       for (let i = 0; i < seatEls.length; i++) {
         const el = seatEls[i];
@@ -92,15 +98,6 @@ export function mountBlackjackView({ container, socket, user }) {
       }
     },
   });
-
-  container.querySelector('#bjMute').onclick = (e) => {
-    e.currentTarget.innerHTML = sounds.toggleMute() ? ICONS.volumeOff : ICONS.volumeOn;
-  };
-
-  function mySeatIdx() {
-    if (!state) return -1;
-    return state.seats.findIndex((s) => s?.userId === user.id);
-  }
 
   function countCards(st) {
     let n = st.dealer?.cards?.length || 0;
@@ -128,7 +125,6 @@ export function mountBlackjackView({ container, socket, user }) {
       if (anyBj) stage3d.setMood('jackpot', 3000);
       else if (anyWin) stage3d.setMood('happy', 2600);
       else if (anyBust) stage3d.setMood('surprised', 2400);
-      else if (next.dealer?.value === 21) stage3d.setMood('smirk', 2400);
       else stage3d.setMood('smirk');
       return;
     }
@@ -142,35 +138,47 @@ export function mountBlackjackView({ container, socket, user }) {
     stage3d.setMood('smirk');
   }
 
+  function renderMyCards2D() {
+    const me = mySeatIdx();
+    const mySeat = me >= 0 ? state?.seats[me] : null;
+    if (!mySeat?.hands?.length) {
+      myCards2dEl.classList.add('hidden');
+      return;
+    }
+    myCards2dEl.classList.remove('hidden');
+    myCards2dEl.innerHTML = mySeat.hands
+      .map((h) => {
+        const val = h.soft && h.total < 21 && h.total >= 12 ? `${h.total - 10}/${h.total}` : `${h.total}`;
+        const badge = h.result ? ` · ${HAND_BADGE[h.result]?.txt || ''}` : '';
+        return `
+          <div class="cas-2d-group">
+            <div class="cas-2d-label ${h.isBlackjack ? 'lit' : h.isBust ? 'folded' : ''}">${val} (${h.bet} €)${badge}</div>
+            <div class="cas-2d-cards">
+              ${h.cards.map((c) => renderCard(c, { small: false })).join('')}
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
   function renderProjectedUI() {
     const d = state.dealer;
     dealerScoreEl.className = `noir-dealer-score ${d.cards.length ? '' : 'hidden'} ${d.value > 21 ? 'bust' : d.value === 21 ? 'bj' : ''}`;
     dealerScoreEl.innerHTML = d.cards.length ? `<span>BANCA</span><strong>${d.value}</strong>` : '';
 
     const me = mySeatIdx();
-    const mySeat = me >= 0 ? state.seats[me] : null;
-    if (mySeat?.hands?.length) {
-      const txt = mySeat.hands
-        .map((h) => {
-          const val = h.soft && h.total < 21 && h.total >= 12 ? `${h.total - 10}/${h.total}` : `${h.total}`;
-          const b = h.result ? ` · ${HAND_BADGE[h.result]?.txt || ''}` : '';
-          return `${val} (${h.bet} €)${b}`;
-        })
-        .join('  |  ');
-      myScoreEl.classList.remove('hidden');
-      myScoreEl.textContent = `Tus manos: ${txt}`;
-    } else {
-      myScoreEl.classList.add('hidden');
-    }
+    const amSeated = me !== -1;
 
     seatsEl.innerHTML = state.seats
       .map((s, idx) => {
         if (!s) {
+          if (amSeated) return `<div class="noir-seat-anchor empty" data-seat-anchor="${idx}"></div>`;
           return `
             <div class="noir-seat-anchor empty" data-seat-anchor="${idx}">
               <button class="noir-join-btn" data-join="${idx}">
                 <span>+ Unirse</span>
-                <small>+1000 €</small>
+                <small>Usar saldo</small>
               </button>
             </div>
           `;
@@ -210,7 +218,9 @@ export function mountBlackjackView({ container, socket, user }) {
     seatsEl.querySelectorAll('[data-join]').forEach((b) => {
       b.onclick = () => {
         sounds.chip();
-        socket.emit('bj:join', { seatIdx: Number(b.dataset.join) });
+        socket.emit('bj:join', { seatIdx: Number(b.dataset.join) }, (res) => {
+          if (res?.error) showErr(res.error);
+        });
       };
     });
   }
@@ -221,11 +231,16 @@ export function mountBlackjackView({ container, socket, user }) {
 
     const idx = mySeatIdx();
     if (idx === -1) {
-      dock.innerHTML = `<span class="casino-dock-hint">Pulsa <strong>+ Unirse</strong> en cualquier asiento de la mesa 3D para sentarte en POV con <strong>+1000 €</strong>.</span>`;
+      dock.innerHTML = `
+        <span class="casino-dock-hint">Pulsa <strong>+ Unirse</strong> en un asiento para sentarte con tu saldo del casino.</span>
+        <button class="cbtn ghost" id="bjToLobby">Lobby</button>
+      `;
+      dock.querySelector('#bjToLobby').onclick = () => navigate('casino');
       return;
     }
 
     const s = state.seats[idx];
+    const inActiveRound = s.hands.length > 0 && state.phase !== 'betting' && state.phase !== 'payout';
 
     if (state.phase === 'betting') {
       if (s.betLocked) {
@@ -233,20 +248,17 @@ export function mountBlackjackView({ container, socket, user }) {
           <span class="casino-dock-hint">Apuesta fijada: <strong>${s.pendingBet} €</strong> · ${s.chips} € restantes</span>
           <button class="cbtn ghost" id="bjLeave">Levantarse</button>
         `;
-        dock.querySelector('#bjLeave').onclick = () => socket.emit('bj:leave');
+        dock.querySelector('#bjLeave').onclick = () => socket.emit('bj:leave', null, (res) => { if (res?.error) showErr(res.error); });
         return;
       }
 
       if (s.chips < 10) {
         dock.innerHTML = `
-          <span class="casino-dock-hint">Sin saldo suficiente.</span>
-          <button class="cbtn primary" id="bjRebuy">Recargar +1000 €</button>
+          <span class="casino-dock-hint">Sin saldo suficiente para apostar.</span>
+          <button class="cbtn primary" id="bjGoLoan">Pedir préstamo en Casino</button>
           <button class="cbtn ghost" id="bjLeave">Levantarse</button>
         `;
-        dock.querySelector('#bjRebuy').onclick = () => {
-          sounds.chip();
-          socket.emit('bj:join', { seatIdx: idx });
-        };
+        dock.querySelector('#bjGoLoan').onclick = () => navigate('casino');
         dock.querySelector('#bjLeave').onclick = () => socket.emit('bj:leave');
         return;
       }
@@ -272,22 +284,15 @@ export function mountBlackjackView({ container, socket, user }) {
           renderDock();
         };
       });
-      dock.querySelector('#bjAllIn').onclick = () => {
-        sounds.chip();
-        draftBet = s.chips;
-        renderDock();
-      };
-      dock.querySelector('#bjClear').onclick = () => {
-        draftBet = 0;
-        renderDock();
-      };
+      dock.querySelector('#bjAllIn').onclick = () => { sounds.chip(); draftBet = s.chips; renderDock(); };
+      dock.querySelector('#bjClear').onclick = () => { draftBet = 0; renderDock(); };
       dock.querySelector('#bjBetGo').onclick = () => {
         if (draftBet < 10) return;
         const amt = draftBet;
         draftBet = 0;
-        socket.emit('bj:bet', { amount: amt });
+        socket.emit('bj:bet', { amount: amt }, (res) => { if (res?.error) showErr(res.error); });
       };
-      dock.querySelector('#bjLeave').onclick = () => socket.emit('bj:leave');
+      dock.querySelector('#bjLeave').onclick = () => socket.emit('bj:leave', null, (res) => { if (res?.error) showErr(res.error); });
       return;
     }
 
@@ -308,11 +313,11 @@ export function mountBlackjackView({ container, socket, user }) {
     }
 
     dock.innerHTML = `
-      <span class="casino-dock-hint"><strong>${escapeHtml(s.username)}</strong> · ${s.chips} € · ${s.leaving ? 'Saldrás al terminar la mano.' : 'Esperando al resto de la ronda...'}</span>
-      ${!s.leaving ? `<button class="cbtn ghost" id="bjLeave">Levantarse</button>` : ''}
+      <span class="casino-dock-hint"><strong>${escapeHtml(s.username)}</strong> · ${s.chips} € · ${escapeHtml(state.message || 'Esperando...')}</span>
+      ${!inActiveRound && !s.leaving ? `<button class="cbtn ghost" id="bjLeave">Levantarse</button>` : ''}
     `;
     const lv = dock.querySelector('#bjLeave');
-    if (lv) lv.onclick = () => socket.emit('bj:leave');
+    if (lv) lv.onclick = () => socket.emit('bj:leave', null, (res) => { if (res?.error) showErr(res.error); });
   }
 
   function updateTimer() {
@@ -334,9 +339,9 @@ export function mountBlackjackView({ container, socket, user }) {
     prevCardCount = cCount;
     state = next;
 
-    container.querySelector('#bjMsg').textContent = state.message || '';
     updateDealerMood(next, dealtNew);
     stage3d.syncBlackjackState(next, mySeatIdx(), dealtNew);
+    renderMyCards2D();
     renderProjectedUI();
     renderDock();
     updateTimer();
@@ -352,6 +357,7 @@ export function mountBlackjackView({ container, socket, user }) {
   return {
     destroy() {
       clearInterval(timerId);
+      clearTimeout(toastErrTimer);
       stage3d.destroy();
       socket.off('bj:state', onState);
       socket.emit('bj:unwatch');

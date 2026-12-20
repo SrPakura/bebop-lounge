@@ -5,6 +5,16 @@ export const ICONS = {
   blackjack: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="4.5" width="11" height="15" rx="2" transform="rotate(-8 8.5 12)" opacity=".88"/><rect x="9.5" y="4.5" width="11" height="15" rx="2" transform="rotate(8 15 12)"/><path d="M15.4 9.5v4.2M13.3 11.6h4.2" stroke="#141414" stroke-width="1.8" stroke-linecap="round"/></svg>`,
   // Carta con trébol (Poker)
   poker: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="5.5" y="2.8" width="13" height="18.4" rx="2.4"/><path d="M12 7.5a2 2 0 0 0-1.5 3.3A2 2 0 1 0 11.4 14v2.3h1.2V14a2 2 0 1 0 .9-3.2A2 2 0 0 0 12 7.5Z" fill="#141414"/></svg>`,
+  // Casino unificado (ficha de casino)
+  casino: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9.2" fill="currentColor" fill-opacity=".16"/><circle cx="12" cy="12" r="5.6"/><path d="M12 2.8v3.6M12 17.6v3.6M2.8 12h3.6M17.6 12h3.6M5.5 5.5l2.5 2.5M16 16l2.5 2.5M18.5 5.5 16 8M8 16l-2.5 2.5" stroke-width="2.1" stroke-linecap="round"/></svg>`,
+  // Ruleta
+  roulette: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9.2"/><circle cx="12" cy="12" r="5.2"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><path d="M12 2.8v4M12 17.2v4M2.8 12h4M17.2 12h4M5.5 5.5l2.8 2.8M15.7 15.7l2.8 2.8M18.5 5.5l-2.8 2.8M8.3 15.7l-2.8 2.8"/></svg>`,
+  // BombParty
+  bomb: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="14" r="7.2" fill="currentColor" fill-opacity=".22"/><path d="M15.5 8.5 17 7"/><path d="M18.5 4.5c1 .2 1.8 1 2 2"/><path d="M19.5 3.5l1-1"/><circle cx="9" cy="12" r="1.1" fill="currentColor" stroke="none"/></svg>`,
+  // Futbolín 3D
+  futbolin: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2"/><line x1="12" y1="4.5" x2="12" y2="19.5"/><circle cx="12" cy="12" r="2.6"/><line x1="7.5" y1="3" x2="7.5" y2="21" stroke-width="1.5"/><line x1="16.5" y1="3" x2="16.5" y2="21" stroke-width="1.5"/></svg>`,
+  // Jenga 3D
+  jenga: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="5" y="17" width="14" height="3.5" rx=".7" fill="currentColor" fill-opacity=".28"/><rect x="5" y="12.5" width="4.4" height="3.5" rx=".6"/><rect x="9.8" y="12.5" width="4.4" height="3.5" rx=".6"/><rect x="14.6" y="12.5" width="4.4" height="3.5" rx=".6"/><rect x="5" y="8" width="14" height="3.5" rx=".7" fill="currentColor" fill-opacity=".22"/><rect x="6.5" y="3.5" width="4.4" height="3.5" rx=".6"/></svg>`,
 
   // Audio
   volumeOn: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`,

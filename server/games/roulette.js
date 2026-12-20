@@ -1,0 +1,355 @@
+import { generateSeed, resolveRouletteSeed, payoutMultiplier, getNumberColor } from '../../src/shared/rouletteSeed.js';
+
+const BET_WINDOW_MS = 14_000;
+const PAYOUT_SHOW_MS = 4_200;
+const MAX_HISTORY = 14;
+
+const tables = new Map(); // channelId -> Table
+let ioRef = null;
+let storeRef = null;
+let onPresenceChange = null;
+
+function getOrCreateTable(channelId) {
+  if (!tables.has(channelId)) {
+    tables.set(channelId, {
+      channelId,
+      phase: 'betting', // betting | spinning | payout
+      seed: null,
+      spinStartedAt: null,
+      winningNumber: null,
+      winningColor: null,
+      players: new Map(), // userId -> { userId, username, avatar, socketIds: Set, bets: [], totalBet: 0, locked: false, lastResult: null }
+      history: [],
+      results: [],
+      deadline: null,
+      timer: null,
+      message: 'Haz tus apuestas en la mesa.',
+    });
+  }
+  return tables.get(channelId);
+}
+
+export function getRoulettePlayers(channelId) {
+  const table = tables.get(channelId);
+  if (!table) return [];
+  return Array.from(table.players.values()).map((p) => ({
+    id: p.userId,
+    username: p.username,
+    avatar: p.avatar || null,
+  }));
+}
+
+function clearTimer(table) {
+  if (table.timer) {
+    clearTimeout(table.timer);
+    table.timer = null;
+  }
+  table.deadline = null;
+}
+
+function serializeTable(table, viewerUserId = null) {
+  const me = viewerUserId ? table.players.get(viewerUserId) : null;
+  return {
+    phase: table.phase,
+    seed: table.seed,
+    spinStartedAt: table.spinStartedAt,
+    winningNumber: table.winningNumber,
+    winningColor: table.winningColor,
+    history: table.history,
+    deadline: table.deadline,
+    message: table.message,
+    results: table.results,
+    myBets: me?.bets || [],
+    myLocked: Boolean(me?.locked),
+    myTotalBet: me?.totalBet || 0,
+    players: Array.from(table.players.values()).map((p) => ({
+      userId: p.userId,
+      username: p.username,
+      avatar: p.avatar || null,
+      totalBet: p.totalBet,
+      locked: p.locked,
+      betsCount: p.bets.length,
+      lastResult: p.lastResult,
+    })),
+  };
+}
+
+function broadcast(table) {
+  if (!ioRef) return;
+  const room = ioRef.sockets.adapter.rooms.get(`rl:${table.channelId}`);
+  if (!room) return;
+  for (const sid of room) {
+    const sock = ioRef.sockets.sockets.get(sid);
+    if (!sock) continue;
+    sock.emit('rl:state', serializeTable(table, sock.data?.userId || null));
+  }
+}
+
+function scheduleSpinCountdown(table) {
+  if (table.phase !== 'betting') return;
+  const players = Array.from(table.players.values());
+  const locked = players.filter((p) => p.locked && p.totalBet > 0);
+  if (!locked.length) {
+    clearTimer(table);
+    table.message = 'Haz tus apuestas en la mesa.';
+    return;
+  }
+  if (!table.timer) {
+    table.deadline = Date.now() + BET_WINDOW_MS;
+    table.message = 'Girando en breve...';
+    table.timer = setTimeout(() => startSpin(table), BET_WINDOW_MS);
+  }
+}
+
+function startSpin(table) {
+  clearTimer(table);
+  const participants = Array.from(table.players.values()).filter((p) => p.locked && p.totalBet > 0);
+  if (!participants.length) {
+    table.phase = 'betting';
+    table.message = 'Haz tus apuestas en la mesa.';
+    broadcast(table);
+    return;
+  }
+
+  const seed = generateSeed();
+  const resolved = resolveRouletteSeed(seed);
+  table.phase = 'spinning';
+  table.seed = resolved.seed;
+  table.spinStartedAt = Date.now();
+  table.winningNumber = null;
+  table.winningColor = null;
+  table.results = [];
+  table.message = `No va más · Semilla #${resolved.seed}`;
+  broadcast(table);
+
+  table.timer = setTimeout(() => resolvePayouts(table, resolved), resolved.durationMs);
+}
+
+async function resolvePayouts(table, resolved) {
+  clearTimer(table);
+  table.phase = 'payout';
+  table.winningNumber = resolved.number;
+  table.winningColor = resolved.color;
+
+  table.history.unshift({ num: resolved.number, color: resolved.color, seed: resolved.seed });
+  if (table.history.length > MAX_HISTORY) table.history.length = MAX_HISTORY;
+
+  const colLabel = resolved.color === 'red' ? 'Rojo' : resolved.color === 'black' ? 'Negro' : 'Verde';
+  table.message = `¡Ha salido el ${resolved.number} ${colLabel}!`;
+
+  const results = [];
+  const tasks = [];
+
+  for (const p of table.players.values()) {
+    if (!p.locked || p.totalBet <= 0) {
+      p.lastResult = null;
+      continue;
+    }
+
+    let returned = 0;
+    for (const bet of p.bets) {
+      const mult = payoutMultiplier(bet, resolved.number);
+      if (mult > 0) returned += bet.amount * mult;
+    }
+
+    const netEuro = returned - p.totalBet;
+    const outcome = netEuro > 0 ? 'w' : netEuro < 0 ? 'l' : 'd';
+    const isBigWin = returned >= p.totalBet * 3;
+
+    tasks.push(
+      (async () => {
+        if (returned > 0) {
+          await storeRef.addCasinoBalance({ id: p.userId, username: p.username, avatar: p.avatar }, returned);
+        }
+        const res = await storeRef.recordRouletteRound(
+          { id: p.userId, username: p.username, avatar: p.avatar },
+          outcome,
+          netEuro,
+          isBigWin
+        );
+        const item = {
+          userId: p.userId,
+          username: p.username,
+          avatar: p.avatar || null,
+          totalBet: p.totalBet,
+          returned,
+          netEuro,
+          eloDelta: res.delta,
+          balance: res.balance,
+          won: netEuro > 0,
+        };
+        p.lastResult = item;
+        results.push(item);
+      })().catch((err) => console.error('Error guardando Ruleta:', err))
+    );
+  }
+
+  await Promise.all(tasks);
+  results.sort((a, b) => b.netEuro - a.netEuro);
+  table.results = results;
+  broadcast(table);
+
+  table.timer = setTimeout(() => {
+    table.phase = 'betting';
+    table.seed = null;
+    table.spinStartedAt = null;
+    table.results = [];
+    table.message = 'Haz tus apuestas en la mesa.';
+    for (const p of table.players.values()) {
+      p.bets = [];
+      p.totalBet = 0;
+      p.locked = false;
+      p.lastResult = null;
+    }
+    broadcast(table);
+  }, PAYOUT_SHOW_MS);
+}
+
+function validateBets(rawBets) {
+  if (!Array.isArray(rawBets) || !rawBets.length) return { error: 'No hay apuestas válidas.' };
+  const valid = [];
+  let total = 0;
+  for (const b of rawBets.slice(0, 40)) {
+    const amount = Math.floor(Number(b?.amount));
+    if (!Number.isFinite(amount) || amount < 5) continue;
+    const type = String(b?.type || '');
+    if (type === 'number') {
+      const v = Math.floor(Number(b.value));
+      if (!Number.isInteger(v) || v < 0 || v > 36) continue;
+      valid.push({ type, value: v, amount });
+      total += amount;
+    } else if (type === 'color' && (b.value === 'red' || b.value === 'black')) {
+      valid.push({ type, value: b.value, amount });
+      total += amount;
+    } else if (type === 'parity' && (b.value === 'even' || b.value === 'odd')) {
+      valid.push({ type, value: b.value, amount });
+      total += amount;
+    } else if (type === 'half' && (b.value === 'low' || b.value === 'high')) {
+      valid.push({ type, value: b.value, amount });
+      total += amount;
+    } else if (type === 'dozen' && [1, 2, 3].includes(Number(b.value))) {
+      valid.push({ type, value: Number(b.value), amount });
+      total += amount;
+    }
+  }
+  if (!valid.length || total <= 0) return { error: 'Selecciona al menos una apuesta válida (mín. 5 €).' };
+  return { bets: valid, total };
+}
+
+function leaveWatcher(socket) {
+  for (const table of tables.values()) {
+    let changed = false;
+    for (const [uid, p] of table.players.entries()) {
+      if (p.socketIds.delete(socket.id) && p.socketIds.size === 0) {
+        if (!p.locked || table.phase === 'betting') {
+          table.players.delete(uid);
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      broadcast(table);
+      onPresenceChange?.(table.channelId);
+    }
+  }
+}
+
+export function registerRoulette(socket, ctx) {
+  ioRef = ctx.io;
+  storeRef = ctx.store;
+  onPresenceChange = ctx.broadcastCasinoPresence;
+
+  socket.on('rl:watch', (_payload, cb) => {
+    const meta = ctx.socketMeta.get(socket.id);
+    if (!meta) return cb?.({ ok: false });
+    socket.data.userId = meta.user.id;
+    const table = getOrCreateTable(meta.channelId);
+    socket.join(`rl:${meta.channelId}`);
+
+    if (!table.players.has(meta.user.id)) {
+      table.players.set(meta.user.id, {
+        userId: meta.user.id,
+        username: meta.user.username,
+        avatar: meta.user.avatar || null,
+        socketIds: new Set([socket.id]),
+        bets: [],
+        totalBet: 0,
+        locked: false,
+        lastResult: null,
+      });
+    } else {
+      const p = table.players.get(meta.user.id);
+      p.socketIds.add(socket.id);
+      p.username = meta.user.username;
+      p.avatar = meta.user.avatar || p.avatar;
+    }
+
+    broadcast(table);
+    onPresenceChange?.(meta.channelId);
+    cb?.({ ok: true, state: serializeTable(table, meta.user.id) });
+  });
+
+  socket.on('rl:unwatch', () => {
+    const meta = ctx.socketMeta.get(socket.id);
+    if (!meta) return;
+    socket.leave(`rl:${meta.channelId}`);
+    leaveWatcher(socket);
+  });
+
+  socket.on('rl:bet', async ({ bets } = {}, cb) => {
+    const meta = ctx.socketMeta.get(socket.id);
+    if (!meta) return cb?.({ error: 'No identificado' });
+    const table = getOrCreateTable(meta.channelId);
+    if (table.phase !== 'betting') return cb?.({ error: 'La ruleta ya está girando.' });
+
+    let p = table.players.get(meta.user.id);
+    if (!p) {
+      p = {
+        userId: meta.user.id,
+        username: meta.user.username,
+        avatar: meta.user.avatar || null,
+        socketIds: new Set([socket.id]),
+        bets: [],
+        totalBet: 0,
+        locked: false,
+        lastResult: null,
+      };
+      table.players.set(meta.user.id, p);
+    }
+    if (p.locked) return cb?.({ error: 'Ya confirmaste tu apuesta para esta tirada.' });
+
+    const validated = validateBets(bets);
+    if (validated.error) return cb?.({ error: validated.error });
+
+    const acct = await storeRef.getCasinoState(meta.user);
+    if (acct.balance < validated.total) {
+      return cb?.({ error: 'Saldo insuficiente. Pide un préstamo en el lobby del Casino.', needLoan: true });
+    }
+
+    await storeRef.addCasinoBalance(meta.user, -validated.total);
+    await storeRef.recordJoinTable(meta.user, 'roulette');
+    p.bets = validated.bets;
+    p.totalBet = validated.total;
+    p.locked = true;
+
+    scheduleSpinCountdown(table);
+    broadcast(table);
+    onPresenceChange?.(meta.channelId);
+    cb?.({ ok: true, balance: acct.balance - validated.total });
+  });
+
+  socket.on('rl:spinNow', (_payload, cb) => {
+    const meta = ctx.socketMeta.get(socket.id);
+    if (!meta) return cb?.({ error: 'No identificado' });
+    const table = getOrCreateTable(meta.channelId);
+    if (table.phase !== 'betting') return cb?.({ error: 'Ya está girando.' });
+    const locked = Array.from(table.players.values()).filter((p) => p.locked && p.totalBet > 0);
+    if (!locked.length) return cb?.({ error: 'Al menos un jugador debe apostar primero.' });
+    startSpin(table);
+    cb?.({ ok: true });
+  });
+
+  socket.on('disconnect', () => {
+    leaveWatcher(socket);
+  });
+}

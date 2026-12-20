@@ -1,19 +1,27 @@
 import { createDeck, evaluateHoldem, compareHandScore } from './cards.js';
 
 const MAX_SEATS = 6;
-const JOIN_BONUS = 1000;
 const SB_AMOUNT = 10;
 const BB_AMOUNT = 20;
 const TURN_MS = 30_000;
 const START_DELAY_MS = 1_500;
 const RUNOUT_STEP_MS = 800;
-const SHOWDOWN_MS = 5_500;
+const SHOWDOWN_MS = 4_200;
 
 const tables = new Map(); // channelId -> Table
 const socketSeat = new Map(); // socketId -> { channelId, seatIdx }
 
 let ioRef = null;
 let storeRef = null;
+let onPresenceChange = null;
+
+export function getPokerPlayers(channelId) {
+  const table = tables.get(channelId);
+  if (!table) return [];
+  return table.seats
+    .filter(Boolean)
+    .map((s) => ({ id: s.userId, username: s.username, avatar: s.avatar || null }));
+}
 
 function getOrCreateTable(channelId) {
   if (!tables.has(channelId)) {
@@ -34,7 +42,8 @@ function getOrCreateTable(channelId) {
       timer: null,
       message: 'Siéntate para empezar (mínimo 2 jugadores).',
       winnersInfo: [],
-      savedChips: new Map(), // userId -> chips al levantarse (evita farmeo salir/entrar)
+      roundSummary: [],
+      savedChips: new Map(), // userId -> chips al levantarse
     });
   }
   return tables.get(channelId);
@@ -95,6 +104,7 @@ function serializeForViewer(table, viewerUserId) {
     message: table.message,
     myHandName,
     winnersInfo: table.winnersInfo,
+    roundSummary: table.roundSummary || [],
     seats: table.seats.map((s) => {
       if (!s) return null;
       const showCards =
@@ -154,6 +164,7 @@ function scheduleNextHand(table, delay = START_DELAY_MS) {
     table.turnIdx = -1;
     table.revealAllIn = false;
     table.winnersInfo = [];
+    table.roundSummary = [];
     for (const s of table.seats) {
       if (!s) continue;
       s.cards = [];
@@ -200,6 +211,7 @@ function startHand(table) {
   table.phase = 'preflop';
   table.revealAllIn = false;
   table.winnersInfo = [];
+  table.roundSummary = [];
   table.currentBet = BB_AMOUNT;
   table.minRaise = BB_AMOUNT;
 
@@ -422,8 +434,11 @@ async function finishHand(table, isShowdown) {
 
     for (const idx of bestWinners) {
       const sc = handScores.get(idx);
+      const ws = table.seats[idx];
       winnersSummary.push({
-        username: table.seats[idx].username,
+        userId: ws.userId,
+        username: ws.username,
+        avatar: ws.avatar || null,
         amount: share,
         handName: sc?.name || 'Todos se retiraron',
       });
@@ -442,8 +457,11 @@ async function finishHand(table, isShowdown) {
       netEuro,
       rankScore: paid > 0 ? 1 : 0,
     });
+    // Persistir saldo unificado real en el wallet de casino
+    storeRef.setCasinoBalance({ id: s.userId, username: s.username, avatar: s.avatar }, s.chips).catch(() => {});
   }
 
+  const roundSummary = [];
   try {
     if (eloEntries.length >= 2) {
       const eloRes = await storeRef.recordPokerHand(eloEntries);
@@ -458,13 +476,24 @@ async function finishHand(table, isShowdown) {
           handName: isShowdown && !s.folded ? sc?.name || '' : '',
           won: e.rankScore === 1,
         };
+        roundSummary.push({
+          userId: s.userId,
+          username: s.username,
+          avatar: s.avatar || null,
+          netEuro: e.netEuro,
+          eloDelta: er?.delta ?? 0,
+          handName: s.lastResult.handName,
+          won: e.rankScore === 1,
+        });
       }
+      roundSummary.sort((a, b) => b.netEuro - a.netEuro);
     }
   } catch (err) {
     console.error('Error guardando Poker:', err);
   }
 
   table.winnersInfo = winnersSummary;
+  table.roundSummary = roundSummary;
   if (winnersSummary.length) {
     const top = winnersSummary[0];
     table.message = `${top.username} gana (${top.handName}).`;
@@ -559,9 +588,10 @@ function handleLeave(socket, user, unwatch = false) {
   if (!s || s.userId !== user?.id) return;
 
   if (table.phase === 'waiting' || table.phase === 'showdown' || !s.inHand) {
-    table.savedChips.set(s.userId, s.chips);
+    storeRef.setCasinoBalance({ id: s.userId, username: s.username, avatar: s.avatar }, s.chips).catch(() => {});
     table.seats[ref.seatIdx] = null;
     broadcast(table);
+    onPresenceChange?.(ref.channelId);
     return;
   }
 
@@ -580,11 +610,13 @@ function handleLeave(socket, user, unwatch = false) {
     }
   }
   broadcast(table);
+  onPresenceChange?.(ref.channelId);
 }
 
 export function registerPoker(socket, ctx) {
   ioRef = ctx.io;
   storeRef = ctx.store;
+  onPresenceChange = ctx.broadcastCasinoPresence;
 
   socket.on('pk:watch', (_payload, cb) => {
     const meta = ctx.socketMeta.get(socket.id);
@@ -615,16 +647,14 @@ export function registerPoker(socket, ctx) {
       const s = table.seats[existingIdx];
       s.socketId = socket.id;
       s.leaving = false;
-      const canRebuy = s.chips === 0 && !s.inHand;
-      if (canRebuy) {
-        s.chips = JOIN_BONUS;
-        table.savedChips.delete(meta.user.id);
-        await storeRef.recordJoinTable(meta.user, 'poker');
-      }
+      const acct = await storeRef.getCasinoState(meta.user);
+      s.chips = acct.balance;
+      s.elo = acct.elo;
       socketSeat.set(socket.id, { channelId: meta.channelId, seatIdx: existingIdx });
       if (table.phase === 'waiting') scheduleNextHand(table);
       else broadcast(table);
-      return cb?.({ ok: true, seatIdx: existingIdx, alreadySeated: !canRebuy, rebought: canRebuy });
+      onPresenceChange?.(meta.channelId);
+      return cb?.({ ok: true, seatIdx: existingIdx, alreadySeated: true, balance: acct.balance });
     }
 
     const idx = Number.isInteger(seatIdx) && seatIdx >= 0 && seatIdx < MAX_SEATS && !table.seats[seatIdx]
@@ -632,20 +662,19 @@ export function registerPoker(socket, ctx) {
       : table.seats.findIndex((s) => !s);
     if (idx === -1) return cb?.({ error: 'Mesa llena.' });
 
-    const profile = await storeRef.ensureUser(meta.user);
-    const saved = table.savedChips.get(meta.user.id);
-    const isFreshBuyIn = !(Number.isFinite(saved) && saved > 0);
-    const startChips = isFreshBuyIn ? JOIN_BONUS : saved;
-    table.savedChips.delete(meta.user.id);
-    if (isFreshBuyIn) await storeRef.recordJoinTable(meta.user, 'poker');
+    const acct = await storeRef.getCasinoState(meta.user);
+    if (acct.balance < BB_AMOUNT) {
+      return cb?.({ error: `Necesitas al menos ${BB_AMOUNT} €. Pide un préstamo en el lobby del Casino.`, needLoan: true });
+    }
+    await storeRef.recordJoinTable(meta.user, 'poker');
 
     table.seats[idx] = {
       socketId: socket.id,
       userId: meta.user.id,
       username: meta.user.username,
       avatar: meta.user.avatar || null,
-      elo: profile.games.poker.elo,
-      chips: startChips,
+      elo: acct.elo,
+      chips: acct.balance,
       cards: [],
       inHand: false,
       folded: false,
@@ -661,12 +690,21 @@ export function registerPoker(socket, ctx) {
     socketSeat.set(socket.id, { channelId: meta.channelId, seatIdx: idx });
     if (table.phase === 'waiting') scheduleNextHand(table);
     else broadcast(table);
+    onPresenceChange?.(meta.channelId);
     cb?.({ ok: true, seatIdx: idx });
   });
 
-  socket.on('pk:leave', () => {
+  socket.on('pk:leave', (_payload, cb) => {
     const meta = ctx.socketMeta.get(socket.id);
-    if (meta) handleLeave(socket, meta.user, false);
+    if (!meta) return;
+    const ref = socketSeat.get(socket.id);
+    const table = ref ? tables.get(ref.channelId) : null;
+    const s = table && ref ? table.seats[ref.seatIdx] : null;
+    if (s && s.inHand && !s.folded && table.phase !== 'waiting' && table.phase !== 'showdown') {
+      return cb?.({ error: 'No puedes levantarte en mitad de una mano.' });
+    }
+    handleLeave(socket, meta.user, false);
+    cb?.({ ok: true });
   });
 
   socket.on('pk:action', ({ action, amount } = {}, cb) => {

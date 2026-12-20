@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@discord/embedded-app-sdk": "^1.8.0",
+    "cannon-es": "^0.20.0",
     "chess.js": "^1.0.0",
     "dotenv": "^16.4.5",
     "express": "^4.21.0",

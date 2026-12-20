@@ -7,8 +7,12 @@ import { randomUUID } from 'crypto';
 import { Server } from 'socket.io';
 import { store } from './store.js';
 import { registerChess } from './games/chess.js';
-import { registerBlackjack } from './games/blackjack.js';
-import { registerPoker } from './games/poker.js';
+import { registerBlackjack, getBlackjackPlayers } from './games/blackjack.js';
+import { registerPoker, getPokerPlayers } from './games/poker.js';
+import { registerRoulette, getRoulettePlayers } from './games/roulette.js';
+import { registerBombparty } from './games/bombparty.js';
+import { registerFutbolin } from './games/futbolin.js';
+import { registerJenga } from './games/jenga.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -106,12 +110,25 @@ function removePresence(socketId) {
   broadcastPresence(meta.channelId);
 }
 
+function getCasinoPresence(channelId) {
+  return {
+    blackjack: getBlackjackPlayers(channelId),
+    poker: getPokerPlayers(channelId),
+    roulette: getRoulettePlayers(channelId),
+  };
+}
+
+function broadcastCasinoPresence(channelId) {
+  io.to(`channel:${channelId}`).emit('casino:presence', getCasinoPresence(channelId));
+}
+
 const ctx = {
   io,
   store,
   socketMeta,
   cleanText,
   getOnlineList,
+  broadcastCasinoPresence,
   emitToUser(channelId, userId, event, payload) {
     const entry = channelUsers.get(channelId)?.get(userId);
     if (!entry) return false;
@@ -208,16 +225,48 @@ io.on('connection', (socket) => {
     cb?.({ ok: delivered, error: delivered ? null : 'Ese jugador no está conectado' });
   });
 
+  // Casino unificado: estado, préstamos y presencia por juego
+  socket.on('casino:get', async (_payload, cb) => {
+    const meta = socketMeta.get(socket.id);
+    if (!meta) return cb?.({ error: 'No identificado' });
+    const account = await store.getCasinoState(meta.user);
+    cb?.({ ok: true, account, presence: getCasinoPresence(meta.channelId) });
+  });
+
+  socket.on('casino:loan', async ({ amount } = {}, cb) => {
+    const meta = socketMeta.get(socket.id);
+    if (!meta) return cb?.({ error: 'No identificado' });
+    const account = await store.takeLoan(meta.user, amount || 1000);
+    cb?.({ ok: true, account });
+  });
+
+  socket.on('casino:repay', async ({ amount } = {}, cb) => {
+    const meta = socketMeta.get(socket.id);
+    if (!meta) return cb?.({ error: 'No identificado' });
+    const res = await store.repayLoan(meta.user, amount);
+    if (res.error) return cb?.({ error: res.error, account: res });
+    cb?.({ ok: true, account: res });
+  });
+
   // Hooks de juegos
   registerChess(socket, ctx);
   registerBlackjack(socket, ctx);
   registerPoker(socket, ctx);
+  registerRoulette(socket, ctx);
+  registerBombparty(socket, ctx);
+  registerFutbolin(socket, ctx);
+  registerJenga(socket, ctx);
 
   socket.on('disconnect', () => {
     removePresence(socket.id);
     socketMeta.delete(socket.id);
   });
 });
+
+// Comprobación horaria de penalización diaria por préstamos impagados (-5 ELO / día)
+setInterval(() => {
+  store.applyAllLoanPenalties().catch(() => {});
+}, 60 * 60 * 1000);
 
 server.listen(PORT, () => {
   console.log(`Bebop Lounge en http://localhost:${PORT}`);

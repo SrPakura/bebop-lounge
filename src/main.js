@@ -3,8 +3,13 @@ import { DiscordSDK } from '@discord/embedded-app-sdk';
 import { ICONS } from './icons.js';
 import { sounds } from './sounds.js';
 import { mountChessView } from './views/chess.js';
+import { mountCasinoView } from './views/casino.js';
 import { mountBlackjackView } from './views/blackjack.js';
 import { mountPokerView } from './views/poker.js';
+import { mountRouletteView } from './views/roulette.js';
+import { mountBombpartyView } from './views/bombparty.js';
+import { mountFutbolinView } from './views/futbolin.js';
+import { mountJengaView } from './views/jenga.js';
 import { mountProfileView } from './views/profile.js';
 import './style.css';
 
@@ -96,8 +101,10 @@ function renderShell() {
       <nav class="rail" aria-label="Navegación principal">
         <div class="rail-top">
           <button class="rail-btn" data-tab="chess" title="Ajedrez">${ICONS.chess}</button>
-          <button class="rail-btn" data-tab="blackjack" title="Blackjack">${ICONS.blackjack}</button>
-          <button class="rail-btn" data-tab="poker" title="Poker">${ICONS.poker}</button>
+          <button class="rail-btn" data-tab="casino" title="Casino">${ICONS.casino}</button>
+          <button class="rail-btn" data-tab="bombparty" title="BombParty">${ICONS.bomb}</button>
+          <button class="rail-btn" data-tab="futbolin" title="Futbolín 3D">${ICONS.futbolin}</button>
+          <button class="rail-btn" data-tab="jenga" title="Jenga 3D">${ICONS.jenga}</button>
         </div>
         <button class="rail-avatar" data-tab="profile" id="railAvatar" title="Perfil">
           ${renderAvatarContent(currentUser)}
@@ -119,14 +126,15 @@ function renderShell() {
 }
 
 function setActiveRail(tab) {
+  const railTab = ['blackjack', 'poker', 'roulette'].includes(tab) ? 'casino' : tab;
   appEl.querySelectorAll('[data-tab]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.tab === tab);
+    btn.classList.toggle('active', btn.dataset.tab === railTab);
   });
 }
 
 function showInviteToast(invite) {
   sounds.invite();
-  const gameName = invite.game === 'chess' ? 'Ajedrez' : invite.game === 'blackjack' ? 'Blackjack' : 'Poker';
+  const gameName = invite.game === 'chess' ? 'Ajedrez' : invite.game === 'blackjack' ? 'Blackjack' : invite.game === 'roulette' ? 'Ruleta' : invite.game === 'bombparty' ? 'BombParty' : 'Poker';
   const el = document.createElement('div');
   el.className = 'toast';
   el.innerHTML = `
@@ -174,8 +182,13 @@ function navigate(tab, params = {}) {
   };
 
   if (tab === 'chess') activeView = mountChessView(shared);
+  else if (tab === 'casino') activeView = mountCasinoView(shared);
   else if (tab === 'blackjack') activeView = mountBlackjackView(shared);
   else if (tab === 'poker') activeView = mountPokerView(shared);
+  else if (tab === 'roulette') activeView = mountRouletteView(shared);
+  else if (tab === 'bombparty') activeView = mountBombpartyView(shared);
+  else if (tab === 'futbolin') activeView = mountFutbolinView(shared);
+  else if (tab === 'jenga') activeView = mountJengaView(shared);
   else if (tab === 'profile') activeView = mountProfileView(shared);
 }
 

@@ -48,6 +48,12 @@ const BJ_SEAT_SPECS = [
   { x:  1.14, z: 0.72 }, // 4: right
 ];
 
+const LOBBY_SEAT_SPECS = [
+  { x: -0.92, z: 0.92 }, // 0: Blackjack
+  { x:  0.00, z: 1.48 }, // 1: Poker
+  { x:  0.92, z: 0.92 }, // 2: Ruleta
+];
+
 // Seat accent colors for minimalist cylinder bodies
 const SEAT_COLORS = [0x3c2432, 0x24333d, 0x3b2c22, 0x263831, 0x34243d, 0x3a2626];
 
@@ -305,7 +311,11 @@ function aimSegmentWorld(bone, childBone, targetDir) {
 }
 
 export function createNoirStage3D(mountEl, { mode = 'poker', onProject = null } = {}) {
-  const seatSpecs = mode === 'blackjack' ? BJ_SEAT_SPECS : POKER_SEAT_SPECS;
+  const seatSpecs = mode === 'lobby'
+    ? LOBBY_SEAT_SPECS
+    : (mode === 'blackjack' || mode === 'roulette')
+      ? BJ_SEAT_SPECS
+      : POKER_SEAT_SPECS;
 
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
@@ -1139,6 +1149,55 @@ export function createNoirStage3D(mountEl, { mode = 'poker', onProject = null } 
   // Main render & animation loop
   const projVec = new THREE.Vector3();
 
+  // Optional 3D European roulette wheel placed on top of the table felt
+  let rouletteRotor = null;
+  let rouletteBall = null;
+  let rouletteSpin = null;
+  let rouletteIdleAng = 0;
+
+  if (mode === 'roulette') {
+    const rLoader = new GLTFLoader();
+    rLoader.setDRACOLoader(draco);
+    rLoader.load(
+      getModelUrl('roulette.glb'),
+      (gltf) => {
+        if (disposed) return;
+        const wheel = gltf.scene;
+        wheel.position.set(TABLE_CX, FELT_Y + 0.001, TABLE_CZ - 0.14);
+        wheel.scale.setScalar(1.06);
+        scene.add(wheel);
+        rouletteRotor = wheel.getObjectByName('Roulette_Rotor') || null;
+        rouletteBall = wheel.getObjectByName('Roulette_Ball') || null;
+      },
+      undefined,
+      () => {
+        rLoader.load('/models/roulette.glb', (gltf) => {
+          if (disposed) return;
+          const wheel = gltf.scene;
+          wheel.position.set(TABLE_CX, FELT_Y + 0.001, TABLE_CZ - 0.14);
+          wheel.scale.setScalar(1.06);
+          scene.add(wheel);
+          rouletteRotor = wheel.getObjectByName('Roulette_Rotor') || null;
+          rouletteBall = wheel.getObjectByName('Roulette_Ball') || null;
+        });
+      }
+    );
+  }
+
+  function setRouletteSpin(spinData) {
+    rouletteSpin = spinData || null;
+  }
+
+  function setSeatedSeat(idx) {
+    mySeatIdx = Number.isInteger(idx) ? idx : -1;
+  }
+
+  function syncRoulettePlayers(playersList, viewerSeatIdx) {
+    mySeatIdx = Number.isInteger(viewerSeatIdx) ? viewerSeatIdx : -1;
+    const seatArr = seatSpecs.map((_sp, idx) => (playersList && playersList[idx]) || null);
+    syncAvatars(seatArr, mySeatIdx);
+  }
+
   function animate(now) {
     if (disposed) return;
     rafId = requestAnimationFrame(animate);
@@ -1247,7 +1306,7 @@ export function createNoirStage3D(mountEl, { mode = 'poker', onProject = null } 
     // 6. Subtle lamp sway (ultra moody illegal backroom feeling!)
     lightCone.material.uniforms.uOpacity.value = 0.23 + Math.sin(t * 2.1) * 0.015;
 
-    // 7. Animate 3D cards (deal flight + smooth lift when peeking down at your hole cards!)
+      // 7. Animate 3D cards (deal flight + smooth lift when peeking down at your hole cards!)
     const peekFactor = mySeatIdx >= 0 ? THREE.MathUtils.clamp((smoothMouseY - 0.18) / 0.65, 0, 1) : 0;
     for (const slot of cardSlots.values()) {
       const p = Math.min(1, Math.max(0, (now - slot.start) / slot.dur));
@@ -1263,6 +1322,62 @@ export function createNoirStage3D(mountEl, { mode = 'poker', onProject = null } 
       );
       if (slot.isHole && p >= 1 && peekFactor > 0.01) {
         slot.mesh.position.y += peekFactor * 0.055;
+      }
+    }
+
+    if (rouletteRotor) {
+      if (rouletteSpin && rouletteBall) {
+        const elapsed = Date.now() - rouletteSpin.startedAt;
+        const t = Math.max(0, Math.min(1, elapsed / rouletteSpin.durationMs));
+        const rotorVal = t < 0.08
+          ? 0.04 * ((t / 0.08) ** 2)
+          : 0.04 + 0.96 * (1 - (1 - (t - 0.08) / 0.92) ** 2.4);
+        const cwRotor = rotorVal * rouletteSpin.rotorTurns * Math.PI * 2;
+        rouletteIdleAng = cwRotor;
+        rouletteRotor.rotation.y = -cwRotor;
+
+        const STEP_ANG = (Math.PI * 2) / 37;
+        const targetLocalCw = rouletteSpin.pocketIdx * STEP_ANG;
+        const landT = 0.80;
+        const finalRotorCwAtLand =
+          (0.04 + 0.96 * (1 - (1 - (landT - 0.08) / 0.92) ** 2.4)) * rouletteSpin.rotorTurns * Math.PI * 2;
+        const landBallCw = finalRotorCwAtLand + targetLocalCw;
+        const startBallCw = landBallCw + rouletteSpin.ballTurns * Math.PI * 2;
+        const BALL_R = 0.0095;
+
+        let cwBall;
+        let rr;
+        let yy;
+        if (t <= landT) {
+          const u = t / landT;
+          const dec = 1 - (1 - u) ** 2.7;
+          cwBall = startBallCw + (landBallCw - startBallCw) * dec;
+          if (u <= 0.65) {
+            rr = 0.290;
+            yy = 0.088 + BALL_R;
+          } else if (u <= 0.86) {
+            const v = (u - 0.65) / 0.21;
+            const sv = v * v * (3 - 2 * v);
+            rr = 0.290 + (0.212 - 0.290) * sv;
+            yy = 0.088 + (0.056 - 0.088) * sv + BALL_R;
+            rr += Math.sin(sv * Math.PI * 3) * 0.005 * (1 - Math.abs(2 * sv - 1));
+            yy += Math.abs(Math.sin(sv * Math.PI * 3)) * 0.008 * (1 - sv * 0.5);
+          } else {
+            const v = (u - 0.86) / 0.14;
+            const vs = 1 - (1 - v) ** 3;
+            rr = 0.212 + (0.178 - 0.212) * vs;
+            const baseY = 0.056 + (0.045 - 0.056) * vs + BALL_R;
+            yy = baseY + Math.abs(Math.sin(v * Math.PI * 2.5)) * 0.014 * ((1 - v) ** 1.6);
+          }
+        } else {
+          cwBall = cwRotor + targetLocalCw;
+          rr = 0.178;
+          yy = 0.045 + BALL_R;
+        }
+        rouletteBall.position.set(rr * Math.sin(cwBall), yy, -rr * Math.cos(cwBall));
+      } else {
+        rouletteIdleAng += 0.0018;
+        rouletteRotor.rotation.y = -rouletteIdleAng;
       }
     }
 
@@ -1297,6 +1412,9 @@ export function createNoirStage3D(mountEl, { mode = 'poker', onProject = null } 
   return {
     syncPokerState,
     syncBlackjackState,
+    syncRoulettePlayers,
+    setRouletteSpin,
+    setSeatedSeat,
     triggerDeal,
     setMood,
     lookAt: lookAtNormalized,

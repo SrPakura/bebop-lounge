@@ -11,10 +11,79 @@ const DATA_DIR = path.resolve(__dirname, '../data');
 const DATA_FILE = path.join(DATA_DIR, 'stats.json');
 const MAX_RECENT = 30;
 const MAX_CHESS_HISTORY = 200;
+const INITIAL_CASINO_BALANCE = 5000;
+const LOAN_AMOUNT = 1000;
+const LOAN_PENALTY_ELO = 5;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function emptyGame(withEuro = false) {
   const base = { elo: 1000, wins: 0, losses: 0, draws: 0, streak: 0, bestStreak: 0 };
   return withEuro ? { ...base, netEuro: 0, joins: 0 } : base;
+}
+
+function emptyCasino() {
+  return {
+    balance: INITIAL_CASINO_BALANCE,
+    debt: 0,
+    elo: 1000,
+    wins: 0,
+    losses: 0,
+    draws: 0,
+    streak: 0,
+    bestStreak: 0,
+    loansTaken: 0,
+    lastLoanPenaltyAt: Date.now(),
+  };
+}
+
+function ensureCasinoShape(profile) {
+  if (!profile.casino) {
+    const bjElo = profile.games?.blackjack?.elo ?? 1000;
+    const pkElo = profile.games?.poker?.elo ?? 1000;
+    const avgElo = Math.round((bjElo + pkElo) / 2);
+    profile.casino = {
+      ...emptyCasino(),
+      elo: avgElo || 1000,
+    };
+  }
+  const c = profile.casino;
+  if (!Number.isFinite(c.balance)) c.balance = INITIAL_CASINO_BALANCE;
+  if (!Number.isFinite(c.debt) || c.debt < 0) c.debt = 0;
+  if (!Number.isFinite(c.elo)) c.elo = 1000;
+  if (!Number.isFinite(c.wins)) c.wins = 0;
+  if (!Number.isFinite(c.losses)) c.losses = 0;
+  if (!Number.isFinite(c.draws)) c.draws = 0;
+  if (!Number.isFinite(c.streak)) c.streak = 0;
+  if (!Number.isFinite(c.bestStreak)) c.bestStreak = 0;
+  if (!Number.isFinite(c.loansTaken)) c.loansTaken = 0;
+  if (!Number.isFinite(c.lastLoanPenaltyAt)) c.lastLoanPenaltyAt = Date.now();
+  return c;
+}
+
+function applyDailyLoanPenalty(profile, now = Date.now()) {
+  const c = ensureCasinoShape(profile);
+  if (c.debt <= 0) {
+    c.lastLoanPenaltyAt = now;
+    return 0;
+  }
+  const elapsed = now - c.lastLoanPenaltyAt;
+  const days = Math.floor(elapsed / DAY_MS);
+  if (days <= 0) return 0;
+
+  const penalty = days * LOAN_PENALTY_ELO;
+  const prevElo = c.elo;
+  c.elo = Math.max(100, c.elo - penalty);
+  const actualDelta = c.elo - prevElo;
+  c.lastLoanPenaltyAt += days * DAY_MS;
+
+  pushRecent(profile, {
+    game: 'casino',
+    result: 'l',
+    eloDelta: actualDelta,
+    euroDelta: 0,
+    opponent: `Préstamo (${days}d sin pagar)`,
+  });
+  return actualDelta;
 }
 
 function emptyProfile(user) {
@@ -26,7 +95,12 @@ function emptyProfile(user) {
       chess: emptyGame(false),
       blackjack: emptyGame(true),
       poker: emptyGame(true),
+      roulette: emptyGame(true),
+      bombparty: emptyGame(false),
+      futbolin: emptyGame(false),
+      jenga: emptyGame(false),
     },
+    casino: emptyCasino(),
     h2h: {}, // opponentId -> { id, username, avatar, chess: { w, l, d }, poker: { w, l, d } }
     recent: [],
   };
@@ -167,7 +241,18 @@ function ensureUserSync(user) {
     if (user.avatar !== undefined) db.users[user.id].avatar = user.avatar;
     if (user.bot) db.users[user.id].bot = true;
   }
-  return db.users[user.id];
+  const p = db.users[user.id];
+  if (!p.games) p.games = {};
+  if (!p.games.chess) p.games.chess = emptyGame(false);
+  if (!p.games.blackjack) p.games.blackjack = emptyGame(true);
+  if (!p.games.poker) p.games.poker = emptyGame(true);
+  if (!p.games.roulette) p.games.roulette = emptyGame(true);
+  if (!p.games.bombparty) p.games.bombparty = emptyGame(false);
+  if (!p.games.futbolin) p.games.futbolin = emptyGame(false);
+  if (!p.games.jenga) p.games.jenga = emptyGame(false);
+  ensureCasinoShape(p);
+  applyDailyLoanPenalty(p);
+  return p;
 }
 
 function applyOutcome(stats, outcome) {
@@ -235,24 +320,110 @@ export const store = {
   },
 
   async getLeaderboard(game = 'chess', limit = 20) {
-    const key = ['chess', 'blackjack', 'poker'].includes(game) ? game : 'chess';
+    if (game === 'casino') {
+      return Object.values(db.users)
+        .filter((u) => !isBotUser(u))
+        .map((u) => {
+          const c = ensureCasinoShape(u);
+          return {
+            id: u.id,
+            username: u.username,
+            avatar: u.avatar,
+            ...c,
+          };
+        })
+        .sort((a, b) => b.elo - a.elo)
+        .slice(0, limit);
+    }
+    const key = ['chess', 'blackjack', 'poker', 'roulette', 'bombparty', 'futbolin', 'jenga'].includes(game) ? game : 'chess';
     return Object.values(db.users)
+      .filter((u) => !isBotUser(u))
       .map((u) => ({
         id: u.id,
         username: u.username,
         avatar: u.avatar,
-        ...u.games[key],
+        ...(u.games?.[key] || emptyGame(key !== 'chess')),
       }))
       .sort((a, b) => b.elo - a.elo)
       .slice(0, limit);
   },
 
   async recordJoinTable(user, game) {
-    if (game !== 'blackjack' && game !== 'poker') return null;
+    if (game !== 'blackjack' && game !== 'poker' && game !== 'roulette') return null;
     const p = ensureUserSync(user);
     p.games[game].joins++;
     persist();
     return p;
+  },
+
+  async getCasinoState(user) {
+    const p = ensureUserSync(user);
+    const c = ensureCasinoShape(p);
+    return {
+      balance: c.balance,
+      debt: c.debt,
+      elo: c.elo,
+      wins: c.wins,
+      losses: c.losses,
+      draws: c.draws,
+      loansTaken: c.loansTaken,
+      lastLoanPenaltyAt: c.lastLoanPenaltyAt,
+    };
+  },
+
+  async setCasinoBalance(user, newBalance) {
+    const p = ensureUserSync(user);
+    const c = ensureCasinoShape(p);
+    c.balance = Math.max(0, Math.round(Number(newBalance) || 0));
+    persist();
+    return { balance: c.balance, debt: c.debt, elo: c.elo };
+  },
+
+  async addCasinoBalance(user, delta) {
+    const p = ensureUserSync(user);
+    const c = ensureCasinoShape(p);
+    c.balance = Math.max(0, Math.round(c.balance + (Number(delta) || 0)));
+    persist();
+    return { balance: c.balance, debt: c.debt, elo: c.elo };
+  },
+
+  async takeLoan(user, amount = LOAN_AMOUNT) {
+    const p = ensureUserSync(user);
+    const c = ensureCasinoShape(p);
+    const loan = Math.max(100, Math.min(5000, Math.round(Number(amount) || LOAN_AMOUNT)));
+    if (c.debt === 0) c.lastLoanPenaltyAt = Date.now();
+    c.balance += loan;
+    c.debt += loan;
+    c.loansTaken += 1;
+    pushRecent(p, { game: 'casino', result: 'd', eloDelta: 0, euroDelta: loan, opponent: 'Préstamo solicitado' });
+    persist();
+    return { balance: c.balance, debt: c.debt, elo: c.elo, loansTaken: c.loansTaken };
+  },
+
+  async repayLoan(user, rawAmount) {
+    const p = ensureUserSync(user);
+    const c = ensureCasinoShape(p);
+    if (c.debt <= 0) return { error: 'No tienes ningún préstamo pendiente.', balance: c.balance, debt: c.debt, elo: c.elo };
+    if (c.balance <= 0) return { error: 'No tienes saldo suficiente para pagar.', balance: c.balance, debt: c.debt, elo: c.elo };
+    const req = rawAmount ? Math.floor(Number(rawAmount)) : Math.min(c.balance, c.debt);
+    const pay = Math.max(0, Math.min(req, c.balance, c.debt));
+    if (pay <= 0) return { error: 'Cantidad inválida.', balance: c.balance, debt: c.debt, elo: c.elo };
+    c.balance -= pay;
+    c.debt -= pay;
+    if (c.debt === 0) c.lastLoanPenaltyAt = Date.now();
+    pushRecent(p, { game: 'casino', result: 'w', eloDelta: 0, euroDelta: -pay, opponent: c.debt === 0 ? 'Préstamo liquidado' : 'Abono a préstamo' });
+    persist();
+    return { paid: pay, balance: c.balance, debt: c.debt, elo: c.elo, loansTaken: c.loansTaken };
+  },
+
+  async applyAllLoanPenalties() {
+    let changed = false;
+    for (const u of Object.values(db.users)) {
+      if (isBotUser(u)) continue;
+      if (applyDailyLoanPenalty(u) !== 0) changed = true;
+    }
+    if (changed) persist();
+    return changed;
   },
 
   // Ajedrez 1v1: scoreA = 1 | 0.5 | 0
@@ -301,38 +472,141 @@ export const store = {
     };
   },
 
-  // Blackjack mano contra banca: outcome = 'w' | 'l' | 'd'
-  async recordBlackjackHand(user, outcome, euroDelta) {
+  // Blackjack mano contra banca: outcome = 'w' | 'l' | 'd' (ELO unificado: +3/+5 / -3)
+  async recordBlackjackHand(user, outcome, euroDelta, isBlackjack = false) {
     const p = ensureUserSync(user);
-    const score = outcome === 'w' ? 1 : outcome === 'l' ? 0 : 0.5;
-    const { delta, newElo } = calcEloVsHouse(p.games.blackjack.elo, score);
+    const c = ensureCasinoShape(p);
+    const delta = outcome === 'w' ? (isBlackjack ? 5 : 3) : outcome === 'l' ? -3 : 0;
+    const prevElo = c.elo;
+    c.elo = Math.max(100, c.elo + delta);
+    const actualDelta = c.elo - prevElo;
 
-    p.games.blackjack.elo = newElo;
+    p.games.blackjack.elo = c.elo;
     p.games.blackjack.netEuro += euroDelta;
     applyOutcome(p.games.blackjack, outcome);
-    pushRecent(p, { game: 'blackjack', result: outcome, eloDelta: delta, euroDelta, opponent: 'Banca' });
+    applyOutcome(c, outcome);
+    pushRecent(p, { game: 'blackjack', result: outcome, eloDelta: actualDelta, euroDelta, opponent: 'Banca' });
 
     persist();
-    return { elo: newElo, delta };
+    return { elo: c.elo, delta: actualDelta, balance: c.balance, debt: c.debt };
   },
 
-  // Poker mano multijugador: entries = [{ user, netEuro, rankScore }]
+  // Ruleta europea contra banca: outcome = 'w' | 'l' | 'd' (ELO unificado: +3/+5 / -3)
+  async recordRouletteRound(user, outcome, euroDelta, isBigWin = false) {
+    const p = ensureUserSync(user);
+    const c = ensureCasinoShape(p);
+    const delta = outcome === 'w' ? (isBigWin ? 5 : 3) : outcome === 'l' ? -3 : 0;
+    const prevElo = c.elo;
+    c.elo = Math.max(100, c.elo + delta);
+    const actualDelta = c.elo - prevElo;
+
+    p.games.roulette.elo = c.elo;
+    p.games.roulette.netEuro += euroDelta;
+    applyOutcome(p.games.roulette, outcome);
+    applyOutcome(c, outcome);
+    pushRecent(p, { game: 'roulette', result: outcome, eloDelta: actualDelta, euroDelta, opponent: 'Ruleta' });
+
+    persist();
+    return { elo: c.elo, delta: actualDelta, balance: c.balance, debt: c.debt };
+  },
+
+  // Jenga 3D: +1 ELO por pieza quitada, -5 ELO si tiras la torre (necesitas 5 piezas para no perder)
+  async recordJengaMatch(entries) {
+    const summary = {};
+    const multi = entries.length >= 2;
+    for (const e of entries) {
+      const p = ensureUserSync(e.user);
+      const g = p.games.jenga;
+      const pulled = Number(e.pulled) || 0;
+      const lost = !e.won;
+      const outcome = lost ? 'l' : 'w';
+      const rawDelta = pulled - (lost ? 5 : 0);
+      const prev = g.elo;
+      g.elo = Math.max(100, g.elo + rawDelta);
+      const actualDelta = g.elo - prev;
+      applyOutcome(g, outcome);
+      pushRecent(p, {
+        game: 'jenga',
+        result: outcome,
+        eloDelta: actualDelta,
+        opponent: multi ? `${entries.length - 1} rivales` : `Solo (${pulled} bloques)`,
+      });
+      summary[p.id] = { elo: g.elo, delta: actualDelta };
+    }
+    persist();
+    return summary;
+  },
+
+  // Futbolín 3D 2v2: entries = [{ user, won }]
+  async recordFutbolinMatch(entries) {
+    const summary = {};
+    for (const e of entries) {
+      if (!e.user || !e.user.id || String(e.user.id).startsWith('bot_')) continue;
+      const p = ensureUserSync(e.user);
+      const g = p.games.futbolin;
+      const outcome = e.won ? 'w' : 'l';
+      const rawDelta = e.won ? 10 : -6;
+      const prev = g.elo;
+      g.elo = Math.max(100, g.elo + rawDelta);
+      const actualDelta = g.elo - prev;
+      applyOutcome(g, outcome);
+      pushRecent(p, {
+        game: 'futbolin',
+        result: outcome,
+        eloDelta: actualDelta,
+        opponent: e.scoreLabel || 'Partido 2v2',
+      });
+      summary[p.id] = { elo: g.elo, delta: actualDelta };
+    }
+    persist();
+    return summary;
+  },
+
+  // BombParty multijugador: entries = [{ user, won }]
+  async recordBombpartyMatch(entries) {
+    const summary = {};
+    for (const e of entries) {
+      const p = ensureUserSync(e.user);
+      const g = p.games.bombparty;
+      const outcome = e.won ? 'w' : 'l';
+      const rawDelta = e.won ? 8 : -4;
+      const prev = g.elo;
+      g.elo = Math.max(100, g.elo + rawDelta);
+      const actualDelta = g.elo - prev;
+      applyOutcome(g, outcome);
+      pushRecent(p, {
+        game: 'bombparty',
+        result: outcome,
+        eloDelta: actualDelta,
+        opponent: `${entries.length - 1} rivales`,
+      });
+      summary[p.id] = { elo: g.elo, delta: actualDelta };
+    }
+    persist();
+    return summary;
+  },
+
+  // Poker mano multijugador: entries = [{ user, netEuro, rankScore }] (ELO unificado: +5 ganador, -3 perdedor)
   async recordPokerHand(entries) {
     const players = entries.map((e) => {
       const p = ensureUserSync(e.user);
-      return { id: p.id, profile: p, elo: p.games.poker.elo, netEuro: e.netEuro, rankScore: e.rankScore };
+      const c = ensureCasinoShape(p);
+      return { id: p.id, profile: p, casino: c, netEuro: e.netEuro, rankScore: e.rankScore };
     });
 
-    const eloMap = calcEloMultiplayer(players);
     const summary = {};
 
     for (const pl of players) {
-      const eloRes = eloMap.get(pl.id);
       const outcome = pl.netEuro > 0 ? 'w' : pl.netEuro < 0 ? 'l' : 'd';
+      const rawDelta = pl.rankScore === 1 ? 5 : pl.netEuro < 0 ? -3 : 0;
+      const prevElo = pl.casino.elo;
+      pl.casino.elo = Math.max(100, pl.casino.elo + rawDelta);
+      const actualDelta = pl.casino.elo - prevElo;
 
-      pl.profile.games.poker.elo = eloRes.newElo;
+      pl.profile.games.poker.elo = pl.casino.elo;
       pl.profile.games.poker.netEuro += pl.netEuro;
       applyOutcome(pl.profile.games.poker, outcome);
+      applyOutcome(pl.casino, outcome);
 
       for (const other of players) {
         if (other.id === pl.id) continue;
@@ -343,12 +617,12 @@ export const store = {
       pushRecent(pl.profile, {
         game: 'poker',
         result: outcome,
-        eloDelta: eloRes.delta,
+        eloDelta: actualDelta,
         euroDelta: pl.netEuro,
         opponent: `${players.length - 1} rivales`,
       });
 
-      summary[pl.id] = { elo: eloRes.newElo, delta: eloRes.delta };
+      summary[pl.id] = { elo: pl.casino.elo, delta: actualDelta, balance: pl.casino.balance, debt: pl.casino.debt };
     }
 
     persist();

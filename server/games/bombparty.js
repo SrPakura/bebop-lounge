@@ -46,19 +46,16 @@ const PREFIX_COUNT = new Map();
   }
 })();
 
-// Extraer la última sílaba española de forma limpia y jugable
-function extractLastSyllable(word) {
-  if (!word || word.length < 2) return word || '';
+// Extraer la última sílaba española; si tiene menos de 10 palabras válidas disponibles -> '' (LIBRE)
+function extractLastSyllable(word, usedWords) {
+  if (!word || word.length < 2) return '';
   const n = word.length;
-  // Buscar última vocal
   let v = n - 1;
   while (v >= 0 && !VOWELS.has(word[v])) v--;
-  if (v < 0) return word.slice(-2);
+  if (v < 0) return '';
 
-  // Retroceder si hay diptongo / vocales seguidas
   while (v > 0 && VOWELS.has(word[v - 1])) v--;
 
-  // Tomar la consonante de ataque (y grupos clásicos ll, rr, ch, bl, br, cl, cr, dr, fl, fr, gl, gr, pl, pr, tr)
   let start = v;
   if (start > 0 && !VOWELS.has(word[start - 1])) {
     start--;
@@ -70,16 +67,21 @@ function extractLastSyllable(word) {
     }
   }
 
-  let syl = word.slice(start);
-  // Si la sílaba es demasiado larga o hay muy pocas palabras que empiecen por ella, usar fallback de 2 letras
-  if (syl.length >= 2 && (PREFIX_COUNT.get(syl) || 0) >= 8) {
-    return syl;
+  const syl = word.slice(start);
+  if (syl.length < 2) return '';
+  const totalMatches = PREFIX_COUNT.get(syl) || 0;
+  if (totalMatches < 10) return '';
+
+  // Contar cuántas de esas ya se usaron en esta partida
+  if (usedWords && usedWords.size > 0) {
+    let usedWithPrefix = 0;
+    for (const w of usedWords) {
+      if (w.startsWith(syl)) usedWithPrefix++;
+    }
+    if (totalMatches - usedWithPrefix < 10) return '';
   }
-  const last2 = word.slice(-2);
-  if ((PREFIX_COUNT.get(last2) || 0) >= 8) return last2;
-  const last3 = word.slice(-3);
-  if (last3.length === 3 && (PREFIX_COUNT.get(last3) || 0) >= 5) return last3;
-  return last2;
+
+  return syl;
 }
 
 const rooms = new Map(); // channelId -> Room
@@ -131,6 +133,7 @@ function serialize(room) {
     turnIdx: room.turnIdx,
     syllable: room.syllable.toUpperCase(),
     deadline: room.deadline,
+    remainingMs: room.deadline ? Math.max(0, room.deadline - Date.now()) : 0,
     bombDurationMs: room.bombDurationMs,
     lastIncrementMs: room.lastIncrementMs,
     usedCount: room.usedWords.size,
@@ -462,8 +465,8 @@ export function registerBombparty(socket, ctx) {
       }
     }
 
-    // Siguiente jugador: empieza por la ÚLTIMA SÍLABA de esta palabra
-    const nextSyl = extractLastSyllable(norm);
+    // Siguiente jugador: última sílaba si tiene >= 10 combinaciones disponibles; si no, LIBRE ('')
+    const nextSyl = extractLastSyllable(norm, room.usedWords);
     // Bomba individual de 15s por persona + incremento aleatorio de 0 a 3s
     const incMs = Math.round(Math.random() * MAX_INC_MS);
     const nextDuration = BASE_BOMB_MS + incMs;
@@ -471,16 +474,18 @@ export function registerBombparty(socket, ctx) {
 
     room.lastEvent = {
       type: earnedLife ? 'life' : 'ok',
-      text: earnedLife
-        ? `${cur.username}: ${norm.toUpperCase()} → "${nextSyl.toUpperCase()}" (+1 vida)`
-        : `${cur.username}: ${norm.toUpperCase()} → empieza por "${nextSyl.toUpperCase()}"`,
+      text: nextSyl
+        ? `${cur.username}: ${norm.toUpperCase()} → empieza por "${nextSyl.toUpperCase()}"${earnedLife ? ' (+1 vida)' : ''}`
+        : `${cur.username}: ${norm.toUpperCase()} → ¡PALABRA LIBRE!${earnedLife ? ' (+1 vida)' : ''}`,
       userId: cur.userId,
       ts: Date.now(),
     };
 
     room.turnIdx = nextAliveFrom(room, room.turnIdx);
     room.syllable = nextSyl;
-    room.message = `Turno de ${room.players[room.turnIdx].username} · Empieza por "${nextSyl.toUpperCase()}"`;
+    room.message = nextSyl
+      ? `Turno de ${room.players[room.turnIdx].username} · Empieza por "${nextSyl.toUpperCase()}"`
+      : `Turno de ${room.players[room.turnIdx].username} · ¡Cualquier palabra!`;
     setBombTimer(room, nextDuration);
     broadcast(room);
     cb?.({ ok: true, incMs, earnedLife });

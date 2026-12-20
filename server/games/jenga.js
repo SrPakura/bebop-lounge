@@ -34,6 +34,7 @@ function getOrCreateRoom(channelId) {
       loser: null,
       results: [],
       pulledCount: 0,
+      settleTimer: null,
       message: 'Únete a la mesa para empezar (mínimo 1 jugador).',
     });
   }
@@ -65,6 +66,10 @@ function broadcast(room) {
 
 async function triggerCollapse(room, loserPlayer) {
   if (room.phase === 'collapsed') return;
+  if (room.settleTimer) {
+    clearTimeout(room.settleTimer);
+    room.settleTimer = null;
+  }
   room.phase = 'collapsed';
   room.activeBlockId = null;
   room.loser = loserPlayer
@@ -97,6 +102,10 @@ async function triggerCollapse(room, loserPlayer) {
 }
 
 function resetGame(room) {
+  if (room.settleTimer) {
+    clearTimeout(room.settleTimer);
+    room.settleTimer = null;
+  }
   room.blocks = createTower();
   room.activeBlockId = null;
   room.loser = null;
@@ -234,7 +243,7 @@ export function registerJenga(socket, ctx) {
     socket.to(`jg:${room.channelId}`).volatile.emit('jg:sync', { deltas });
   });
 
-  // Una pieza salió completamente de la torre -> desaparece y pasa turno
+  // Una pieza salió completamente de la torre -> esperar 3s para comprobar si cae antes de pasar turno
   socket.on('jg:removed', ({ blockId } = {}, cb) => {
     const meta = ctx.socketMeta.get(socket.id);
     if (!meta) return;
@@ -252,18 +261,29 @@ export function registerJenga(socket, ctx) {
     cur.pulled += 1;
     room.pulledCount += 1;
 
-    room.turnIdx = (room.turnIdx + 1) % room.players.length;
-    room.message = `Turno de ${room.players[room.turnIdx].username}`;
+    room.phase = 'settling';
+    room.message = `¡Pieza sacada por ${cur.username}! Esperando 3s a que se estabilice...`;
     broadcast(room);
+
+    clearTimeout(room.settleTimer);
+    room.settleTimer = setTimeout(() => {
+      room.settleTimer = null;
+      if (room.phase !== 'settling' || room.players.length === 0) return;
+      room.phase = 'playing';
+      room.turnIdx = (room.turnIdx + 1) % room.players.length;
+      room.message = `Turno de ${room.players[room.turnIdx].username}`;
+      broadcast(room);
+    }, 3000);
+
     cb?.({ ok: true });
   });
 
-  // La torre se cayó de verdad en cannon-es
+  // La torre se cayó de verdad en cannon-es (incluso durante los 3s de settling!)
   socket.on('jg:collapsed', () => {
     const meta = ctx.socketMeta.get(socket.id);
     if (!meta) return;
     const room = rooms.get(meta.channelId);
-    if (!room || room.phase !== 'playing') return;
+    if (!room || (room.phase !== 'playing' && room.phase !== 'settling')) return;
     const cur = room.players[room.turnIdx];
     triggerCollapse(room, cur);
   });

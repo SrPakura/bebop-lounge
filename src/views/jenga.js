@@ -119,6 +119,11 @@ export function mountJengaView({ container, socket, user }) {
     const cur = state.players[state.turnIdx];
     return Boolean(cur && cur.userId === user.id);
   }
+  function isActiveOwner() {
+    if (!state || (state.phase !== 'playing' && state.phase !== 'settling')) return false;
+    const cur = state.players[state.turnIdx];
+    return Boolean(cur && cur.userId === user.id);
+  }
 
   /* =========================
      Física CANNON-ES estable (sin explosiones ni falsos colapsos)
@@ -134,11 +139,11 @@ export function mountJengaView({ container, socket, user }) {
   const woodPhysMat = new CANNON.Material('wood');
   const tablePhysMat = new CANNON.Material('table');
   world.addContactMaterial(new CANNON.ContactMaterial(woodPhysMat, woodPhysMat, {
-    friction: 0.22,
+    friction: 0.10,
     restitution: 0.0,
   }));
   world.addContactMaterial(new CANNON.ContactMaterial(woodPhysMat, tablePhysMat, {
-    friction: 0.60,
+    friction: 0.45,
     restitution: 0.0,
   }));
 
@@ -503,8 +508,8 @@ export function mountJengaView({ container, socket, user }) {
     camera.position.copy(playerPos);
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
 
-    // Simular física real SOLO cuando hay un bloque moviéndose activamente o en colapso
-    if (isMyTurn() || state?.phase === 'collapsed') {
+    // Simular física real mientras eres el dueño del turno (incluido el settling de 3s) o en colapso
+    if (isActiveOwner() || state?.phase === 'collapsed') {
       if (grabbedBlockId !== null && grabMoved) {
         const be = blockEntries[grabbedBlockId];
         if (be && !be.removed) {
@@ -560,11 +565,11 @@ export function mountJengaView({ container, socket, user }) {
         }
       }
 
-      if (deltas.length && isMyTurn() && now - lastSyncSentAt > 80) {
+      if (deltas.length && isActiveOwner() && now - lastSyncSentAt > 80) {
         lastSyncSentAt = now;
         socket.emit('jg:sync', { deltas });
       }
-      if (fallenCount >= 4 && isMyTurn() && !collapseReported && state?.phase === 'playing') {
+      if (fallenCount >= 4 && isActiveOwner() && !collapseReported && (state?.phase === 'playing' || state?.phase === 'settling')) {
         collapseReported = true;
         grabbedBlockId = null;
         grabPillEl.classList.add('hidden');
@@ -665,7 +670,7 @@ export function mountJengaView({ container, socket, user }) {
           be.removed = true;
           be.mesh.visible = false;
           world.removeBody(be.body);
-        } else if (pose && id !== grabbedBlockId && !isMyTurn()) {
+        } else if (pose && id !== grabbedBlockId && !isActiveOwner()) {
           be.body.position.set(pose[0], pose[1], pose[2]);
           be.body.quaternion.set(pose[3], pose[4], pose[5], pose[6]);
           be.mesh.position.set(pose[0], pose[1], pose[2]);
@@ -677,7 +682,7 @@ export function mountJengaView({ container, socket, user }) {
   }
 
   function onSync({ deltas }) {
-    if (!Array.isArray(deltas) || isMyTurn()) return;
+    if (!Array.isArray(deltas) || isActiveOwner()) return;
     for (const d of deltas) {
       const be = blockEntries[d[0]];
       if (!be || be.removed) continue;

@@ -37,6 +37,7 @@ export function mountBombpartyView({ container, socket, user }) {
   let feedbackTimer = null;
   let lastInputVal = '';
   let lastTurnUserId = null;
+  let localDeadline = null; // Inmune a desfases de reloj entre PCs y servidor
 
   container.innerHTML = `
     <div class="bp-stage">
@@ -309,12 +310,12 @@ export function mountBombpartyView({ container, socket, user }) {
   }
 
   function updateCountdown() {
-    if (!state?.deadline || state.phase === 'ended') {
+    if (!localDeadline || state?.phase === 'ended') {
       countdownEl.textContent = '';
       bombEl.classList.remove('danger');
       return;
     }
-    const leftMs = Math.max(0, state.deadline - Date.now());
+    const leftMs = Math.max(0, localDeadline - Date.now());
     const leftSec = (leftMs / 1000).toFixed(1);
     countdownEl.textContent = `${leftSec}s`;
     bombEl.classList.toggle('danger', state.phase === 'playing' && leftMs <= 3000);
@@ -342,6 +343,8 @@ export function mountBombpartyView({ container, socket, user }) {
   function onState(next) {
     const prevEventTs = state?.lastEvent?.ts;
     state = next;
+    // Calcular deadline relativo al reloj LOCAL del cliente usando remainingMs del servidor
+    localDeadline = next.remainingMs > 0 ? Date.now() + next.remainingMs : null;
     if (next.lastEvent && next.lastEvent.ts !== prevEventTs) {
       if (next.lastEvent.type === 'boom') sounds.capture?.();
     }

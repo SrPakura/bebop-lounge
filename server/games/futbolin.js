@@ -11,6 +11,7 @@ const WIN_SCORE = 5;
 const TICK_HZ = 60;
 const DT = 1 / TICK_HZ;
 const MAX_SPEED = 4.6;
+const STILL_TIMEOUT_MS = 10_000;
 
 const ROD_DEFS = [
   { id: 0, team: 'red',  role: 'def', side: 'left',  x: -1.96, offsets: [0],               maxSlide: 0.44 },
@@ -57,6 +58,7 @@ function createRoom(channelId) {
     },
     rods,
     ball: { x: 0, y: BALL_R, z: 0, vx: 0, vy: 0, vz: 0 },
+    stillSince: null,
     lastTouchTeam: 'red',
     foulTeam: null,
     foulDeadline: null,
@@ -85,6 +87,7 @@ function resetBall(room, towardTeam = null) {
     vy: 0,
     vz: (Math.random() - 0.5) * 0.5,
   };
+  room.stillSince = null;
 }
 
 function stopLoop(room) {
@@ -300,13 +303,25 @@ function stepPhysics(room) {
     }
   }
 
-  // Anti-deadlock gentle nudge if ball stops in unreachable spot
-  if (Math.hypot(b.vx, b.vz) < 0.08 && b.y <= BALL_R + 0.01) {
-    const anyRodNear = room.rods.some((r) => Math.abs(r.x - b.x) < 0.28);
-    if (!anyRodNear) {
-      b.vx += (Math.random() - 0.5) * 0.35;
-      b.vz += (Math.random() - 0.5) * 0.35;
+  // Anti-deadlock: si la pelota lleva 10s quieta en cualquier sitio, se empuja hacia el centro
+  const hSpeed = Math.hypot(b.vx, b.vz);
+  if (hSpeed < 0.08 && b.y <= BALL_R + 0.02) {
+    if (!room.stillSince) {
+      room.stillSince = Date.now();
+    } else if (Date.now() - room.stillSince >= STILL_TIMEOUT_MS) {
+      const toCx = -b.x;
+      const toCz = -b.z;
+      const dist = Math.hypot(toCx, toCz);
+      const baseAngle = dist > 0.1 ? Math.atan2(toCz, toCx) : Math.random() * Math.PI * 2;
+      const angle = baseAngle + (Math.random() - 0.5) * 0.7;
+      const kick = 1.9 + Math.random() * 0.5;
+      b.vx = Math.cos(angle) * kick;
+      b.vz = Math.sin(angle) * kick;
+      b.vy = 0.65;
+      room.stillSince = null;
     }
+  } else {
+    room.stillSince = null;
   }
 
   // Broadcast snapshots at 30 Hz
@@ -318,6 +333,7 @@ function triggerFoul(room) {
   room.foulTeam = room.lastTouchTeam === 'red' ? 'blue' : 'red';
   room.foulDeadline = Date.now() + 5500;
   room.ball = { x: 0, y: 0.45, z: 0, vx: 0, vy: 0, vz: 0 };
+  room.stillSince = null;
   const teamLabel = room.foulTeam === 'red' ? 'Rojo' : 'Azul';
   room.message = `¡Balón fuera! Falta a favor del equipo ${teamLabel} (haz clic donde sacarla)`;
   broadcastState(room);
@@ -331,6 +347,7 @@ function dropBallAt(room, x, z) {
   room.foulTeam = null;
   room.foulDeadline = null;
   room.ball = { x: safeX, y: 0.34, z: safeZ, vx: dir * 1.4, vy: 0, vz: 0 };
+  room.stillSince = null;
   room.message = '';
   broadcastState(room);
 }

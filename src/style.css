@@ -4191,3 +4191,47 @@ html, body, #app {
   flex-direction: column;
   gap: 3px;
 }
+
+/* Fair Play: insignias de racha, tope y bote de rescate */
+.fp-streak {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 999px;
+  margin-left: 4px;
+  white-space: nowrap;
+}
+.fp-streak.hot {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+}
+.fp-streak.cold {
+  background: rgba(56, 189, 248, 0.2);
+  color: #bae6fd;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+}
+.fp-cap-chip {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(244, 210, 122, 0.14);
+  color: #f4d27a;
+  border: 1px solid rgba(244, 210, 122, 0.35);
+  white-space: nowrap;
+}
+.fp-cap-chip.allin {
+  background: rgba(34, 197, 94, 0.2);
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.45);
+}
+.fp-tax { color: #fca5a5; font-style: normal; font-size: 0.85em; }
+.fp-cb { color: #86efac; font-style: normal; font-size: 0.85em; }
+.cas3d-pill.fp-pool { border-color: rgba(56, 189, 248, 0.45); }
+.cas3d-pill.fp-allin { border-color: rgba(34, 197, 94, 0.5); }
+.fp-reset-note {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.55);
+  white-space: nowrap;
+}

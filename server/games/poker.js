@@ -1,4 +1,5 @@
 import { createDeck, evaluateHoldem, compareHandScore } from './cards.js';
+import { getFairPlayCap, canUseAllInOverride, describeStreakBadge } from './fairPlay.js';
 
 const MAX_SEATS = 6;
 const SB_AMOUNT = 10;
@@ -37,6 +38,7 @@ function getOrCreateTable(channelId) {
       turnIdx: -1,
       currentBet: 0,
       minRaise: BB_AMOUNT,
+      handCap: 0,
       revealAllIn: false,
       deadline: null,
       timer: null,
@@ -100,6 +102,10 @@ function serializeForViewer(table, viewerUserId) {
     minRaise: table.minRaise,
     bigBlind: BB_AMOUNT,
     smallBlind: SB_AMOUNT,
+    fairPlay: {
+      cap: table.handCap || getFairPlayCap(table.seats.filter(Boolean).map((s) => s.chips + (s.totalBet || 0)), BB_AMOUNT),
+      active: true,
+    },
     deadline: table.deadline,
     message: table.message,
     myHandName,
@@ -110,6 +116,9 @@ function serializeForViewer(table, viewerUserId) {
       const showCards =
         s.userId === viewerUserId ||
         (s.inHand && !s.folded && (table.phase === 'showdown' || table.revealAllIn));
+      const baseCap = table.handCap || getFairPlayCap(table.seats.filter(Boolean).map((x) => x.chips + (x.totalBet || 0)), BB_AMOUNT);
+      const canAllIn = canUseAllInOverride(s.startingChips ?? (s.chips + s.totalBet), s.loanAllInAvailable);
+      const maxTotalBet = s.maxTotalBet || (canAllIn ? s.chips + s.totalBet : Math.min(s.chips + s.totalBet, baseCap));
 
       return {
         userId: s.userId,
@@ -117,6 +126,11 @@ function serializeForViewer(table, viewerUserId) {
         avatar: s.avatar,
         elo: s.elo,
         chips: s.chips,
+        streak: s.streak || 0,
+        streakBadge: describeStreakBadge(s.streak || 0),
+        loanAllInAvailable: Boolean(s.loanAllInAvailable),
+        canAllIn,
+        maxTotalBet,
         inHand: s.inHand,
         folded: s.folded,
         allIn: s.allIn,
@@ -214,6 +228,7 @@ function startHand(table) {
   table.roundSummary = [];
   table.currentBet = BB_AMOUNT;
   table.minRaise = BB_AMOUNT;
+  table.handCap = getFairPlayCap(ready.map((i) => table.seats[i].chips), BB_AMOUNT);
 
   for (const s of table.seats) {
     if (!s) continue;
@@ -223,6 +238,10 @@ function startHand(table) {
     s.totalBet = 0;
     s.acted = false;
     s.allIn = false;
+    s.startingChips = s.chips;
+    const allowAllIn = canUseAllInOverride(s.chips, s.loanAllInAvailable);
+    s.maxTotalBet = allowAllIn ? s.chips : Math.min(s.chips, table.handCap);
+    s.usedLoanAllIn = false;
     if (s.chips > 0 && !s.leaving) {
       s.inHand = true;
       s.folded = false;
@@ -469,9 +488,18 @@ async function finishHand(table, isShowdown) {
         const s = table.seats[e.idx];
         const er = eloRes[s.userId];
         const sc = handScores.get(e.idx);
-        if (er) s.elo = er.elo;
+        if (er) {
+          s.elo = er.elo;
+          s.chips = er.balance;
+          s.streak = er.streak ?? 0;
+          s.loanAllInAvailable = Boolean(er.loanAllInAvailable);
+        }
+        const finalNetEuro = er?.finalNetEuro ?? e.netEuro;
         s.lastResult = {
-          netEuro: e.netEuro,
+          netEuro: finalNetEuro,
+          rawNetEuro: e.netEuro,
+          tax: er?.tax || 0,
+          cashback: er?.cashback || 0,
           eloDelta: er?.delta ?? 0,
           handName: isShowdown && !s.folded ? sc?.name || '' : '',
           won: e.rankScore === 1,
@@ -480,7 +508,10 @@ async function finishHand(table, isShowdown) {
           userId: s.userId,
           username: s.username,
           avatar: s.avatar || null,
-          netEuro: e.netEuro,
+          netEuro: finalNetEuro,
+          rawNetEuro: e.netEuro,
+          tax: er?.tax || 0,
+          cashback: er?.cashback || 0,
           eloDelta: er?.delta ?? 0,
           handName: s.lastResult.handName,
           won: e.rankScore === 1,
@@ -520,22 +551,29 @@ function applyAction(table, idx, action, rawAmount) {
     s.acted = true;
     s.lastAction = 'Pasa';
   } else if (action === 'call') {
-    const pay = Math.min(s.chips, toCall);
+    const capRem = Math.max(0, (s.maxTotalBet || (s.totalBet + s.chips)) - s.totalBet);
+    const pay = Math.min(s.chips, toCall, capRem);
     s.chips -= pay;
     s.streetBet += pay;
     s.totalBet += pay;
-    if (s.chips === 0) s.allIn = true;
+    if (s.totalBet > table.handCap && s.loanAllInAvailable && !s.usedLoanAllIn) {
+      s.usedLoanAllIn = true;
+      s.loanAllInAvailable = false;
+      storeRef.consumeLoanAllIn({ id: s.userId, username: s.username, avatar: s.avatar }).catch(() => {});
+    }
+    if (s.chips === 0 || (s.maxTotalBet && s.totalBet >= s.maxTotalBet)) s.allIn = true;
     s.acted = true;
-    s.lastAction = s.allIn ? `All-in ${s.streetBet} €` : `Iguala ${pay} €`;
+    s.lastAction = s.allIn ? `All-in ${s.totalBet} €` : `Iguala ${pay} €`;
   } else if (action === 'raise') {
-    const maxTotal = s.streetBet + s.chips;
+    const capRem = Math.max(0, (s.maxTotalBet || (s.totalBet + s.chips)) - s.totalBet);
+    const maxTotal = s.streetBet + Math.min(s.chips, capRem);
     const minTotal = Math.min(maxTotal, table.currentBet + table.minRaise);
     let target = Math.floor(Number(rawAmount));
     if (!Number.isFinite(target)) target = minTotal;
     target = Math.max(Math.min(target, maxTotal), minTotal);
 
     const pay = target - s.streetBet;
-    if (pay <= 0) return { error: 'Subida inválida.' };
+    if (pay <= 0) return { error: 'Subida inválida o tope Fair Play alcanzado.' };
 
     const raiseDiff = target - table.currentBet;
     if (raiseDiff >= table.minRaise) table.minRaise = raiseDiff;
@@ -545,9 +583,14 @@ function applyAction(table, idx, action, rawAmount) {
     s.chips -= pay;
     s.streetBet = target;
     s.totalBet += pay;
-    if (s.chips === 0) s.allIn = true;
+    if (s.totalBet > table.handCap && s.loanAllInAvailable && !s.usedLoanAllIn) {
+      s.usedLoanAllIn = true;
+      s.loanAllInAvailable = false;
+      storeRef.consumeLoanAllIn({ id: s.userId, username: s.username, avatar: s.avatar }).catch(() => {});
+    }
+    if (s.chips === 0 || (s.maxTotalBet && s.totalBet >= s.maxTotalBet)) s.allIn = true;
     s.acted = true;
-    s.lastAction = s.allIn ? `All-in ${target} €` : prevBet === 0 ? `Apuesta ${target} €` : `Sube a ${target} €`;
+    s.lastAction = s.allIn ? `All-in ${s.totalBet} €` : prevBet === 0 ? `Apuesta ${target} €` : `Sube a ${target} €`;
 
     // Reabrir acción al resto de jugadores activos
     for (let i = 0; i < MAX_SEATS; i++) {
@@ -650,6 +693,8 @@ export function registerPoker(socket, ctx) {
       const acct = await storeRef.getCasinoState(meta.user);
       s.chips = acct.balance;
       s.elo = acct.elo;
+      s.streak = acct.streak || 0;
+      s.loanAllInAvailable = Boolean(acct.loanAllInAvailable);
       socketSeat.set(socket.id, { channelId: meta.channelId, seatIdx: existingIdx });
       if (table.phase === 'waiting') scheduleNextHand(table);
       else broadcast(table);
@@ -675,6 +720,8 @@ export function registerPoker(socket, ctx) {
       avatar: meta.user.avatar || null,
       elo: acct.elo,
       chips: acct.balance,
+      streak: acct.streak || 0,
+      loanAllInAvailable: Boolean(acct.loanAllInAvailable),
       cards: [],
       inHand: false,
       folded: false,

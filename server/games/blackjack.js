@@ -1,4 +1,5 @@
 import { createDeck, bjHandValue } from './cards.js';
+import { getFairPlayCap, canUseAllInOverride, describeStreakBadge } from './fairPlay.js';
 
 const MAX_SEATS = 5;
 const BET_WINDOW_MS = 16_000;
@@ -54,7 +55,13 @@ function clearTimer(table) {
   table.deadline = null;
 }
 
+function getTableCap(table) {
+  const balances = table.seats.filter(Boolean).map((s) => s.chips + (s.pendingBet || 0) + (s.roundWagered || 0));
+  return getFairPlayCap(balances, 10);
+}
+
 function serializeTable(table) {
+  const tableCap = getTableCap(table);
   const dealerInfo = table.dealer.hideHole && table.dealer.cards.length >= 2
     ? {
         cards: [table.dealer.cards[0], null],
@@ -75,14 +82,25 @@ function serializeTable(table) {
     deadline: table.deadline,
     message: table.roundMessage,
     shoeLeft: table.shoe.length,
+    fairPlay: {
+      cap: tableCap,
+      active: true,
+    },
     seats: table.seats.map((s) => {
       if (!s) return null;
+      const canAllIn = canUseAllInOverride(s.chips, s.loanAllInAvailable);
+      const maxBet = canAllIn ? s.chips : Math.min(s.chips, tableCap);
       return {
         userId: s.userId,
         username: s.username,
         avatar: s.avatar,
         elo: s.elo,
         chips: s.chips,
+        streak: s.streak || 0,
+        streakBadge: describeStreakBadge(s.streak || 0),
+        loanAllInAvailable: Boolean(s.loanAllInAvailable),
+        canAllIn,
+        maxBet,
         pendingBet: s.pendingBet,
         betLocked: s.betLocked,
         leaving: s.leaving,
@@ -321,7 +339,17 @@ async function resolvePayouts(table) {
         .recordBlackjackHand({ id: s.userId, username: s.username, avatar: s.avatar }, outcome, netEuro, hasBj)
         .then((eloRes) => {
           s.elo = eloRes.elo;
-          s.lastOutcome = { outcome, netEuro, eloDelta: eloRes.delta };
+          s.chips = eloRes.balance;
+          s.streak = eloRes.streak ?? 0;
+          s.loanAllInAvailable = Boolean(eloRes.loanAllInAvailable);
+          s.lastOutcome = {
+            outcome,
+            netEuro: eloRes.finalNetEuro ?? netEuro,
+            rawNetEuro: netEuro,
+            tax: eloRes.tax || 0,
+            cashback: eloRes.cashback || 0,
+            eloDelta: eloRes.delta,
+          };
         })
         .catch((err) => console.error('Error guardando BJ:', err))
     );
@@ -408,6 +436,8 @@ export function registerBlackjack(socket, ctx) {
       const acct = await storeRef.getCasinoState(meta.user);
       s.chips = acct.balance;
       s.elo = acct.elo;
+      s.streak = acct.streak || 0;
+      s.loanAllInAvailable = Boolean(acct.loanAllInAvailable);
       socketSeat.set(socket.id, { channelId: meta.channelId, seatIdx: existingIdx });
       broadcast(table);
       onPresenceChange?.(meta.channelId);
@@ -432,6 +462,8 @@ export function registerBlackjack(socket, ctx) {
       avatar: meta.user.avatar || null,
       elo: acct.elo,
       chips: acct.balance,
+      streak: acct.streak || 0,
+      loanAllInAvailable: Boolean(acct.loanAllInAvailable),
       pendingBet: 0,
       betLocked: false,
       roundWagered: 0,
@@ -475,6 +507,17 @@ export function registerBlackjack(socket, ctx) {
 
     const bet = Math.floor(Number(amount));
     if (!bet || bet < 10 || bet > s.chips) return cb?.({ error: 'Apuesta inválida (mín. 10 €).' });
+
+    const tableCap = getTableCap(table);
+    const canAllIn = canUseAllInOverride(s.chips, s.loanAllInAvailable);
+    const maxBet = canAllIn ? s.chips : Math.min(s.chips, tableCap);
+    if (bet > maxBet) {
+      return cb?.({ error: `Fair Play: el máximo de esta ronda es ${maxBet} € (50% del saldo más bajo).` });
+    }
+    if (bet > tableCap && s.loanAllInAvailable) {
+      s.loanAllInAvailable = false;
+      storeRef.consumeLoanAllIn(meta.user).catch(() => {});
+    }
 
     s.chips -= bet;
     s.pendingBet = bet;

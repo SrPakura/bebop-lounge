@@ -3,6 +3,12 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { calcElo1v1, calcEloVsHouse, calcEloMultiplayer } from './elo.js';
 import { d1Enabled, d1Query } from './d1.js';
+import {
+  INITIAL_CASINO_BALANCE,
+  LOAN_ELIGIBLE_BALANCE_THRESHOLD,
+  currentMonthKey,
+  applyFairPlaySettlement,
+} from './games/fairPlay.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,7 +17,6 @@ const DATA_DIR = path.resolve(__dirname, '../data');
 const DATA_FILE = path.join(DATA_DIR, 'stats.json');
 const MAX_RECENT = 30;
 const MAX_CHESS_HISTORY = 200;
-const INITIAL_CASINO_BALANCE = 5000;
 const LOAN_AMOUNT = 1000;
 const LOAN_PENALTY_ELO = 5;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -32,7 +37,9 @@ function emptyCasino() {
     streak: 0,
     bestStreak: 0,
     loansTaken: 0,
+    loanAllInAvailable: false,
     lastLoanPenaltyAt: Date.now(),
+    lastResetMonth: currentMonthKey(),
   };
 }
 
@@ -56,8 +63,37 @@ function ensureCasinoShape(profile) {
   if (!Number.isFinite(c.streak)) c.streak = 0;
   if (!Number.isFinite(c.bestStreak)) c.bestStreak = 0;
   if (!Number.isFinite(c.loansTaken)) c.loansTaken = 0;
+  if (typeof c.loanAllInAvailable !== 'boolean') c.loanAllInAvailable = false;
   if (!Number.isFinite(c.lastLoanPenaltyAt)) c.lastLoanPenaltyAt = Date.now();
+  if (typeof c.lastResetMonth !== 'string' || !/^\d{4}-\d{2}$/.test(c.lastResetMonth)) {
+    c.lastResetMonth = currentMonthKey();
+  }
   return c;
+}
+
+function applyMonthlyReset(profile, now = Date.now()) {
+  const c = ensureCasinoShape(profile);
+  const month = currentMonthKey(now);
+  if (c.lastResetMonth === month) return false;
+
+  const prevBalance = c.balance;
+  const prevDebt = c.debt;
+  c.balance = INITIAL_CASINO_BALANCE;
+  c.debt = 0;
+  c.loanAllInAvailable = false;
+  c.lastLoanPenaltyAt = now;
+  c.lastResetMonth = month;
+
+  if (prevBalance !== INITIAL_CASINO_BALANCE || prevDebt > 0) {
+    pushRecent(profile, {
+      game: 'casino',
+      result: 'd',
+      eloDelta: 0,
+      euroDelta: INITIAL_CASINO_BALANCE - prevBalance,
+      opponent: `Reinicio mensual (${month})`,
+    });
+  }
+  return true;
 }
 
 function applyDailyLoanPenalty(profile, now = Date.now()) {
@@ -106,7 +142,20 @@ function emptyProfile(user) {
   };
 }
 
-let db = { users: {}, chessHistory: [] };
+let db = { users: {}, chessHistory: [], casinoMeta: { rescuePool: 0 } };
+
+function ensureCasinoMeta() {
+  if (!db.casinoMeta || typeof db.casinoMeta !== 'object') db.casinoMeta = { rescuePool: 0 };
+  if (!Number.isFinite(db.casinoMeta.rescuePool) || db.casinoMeta.rescuePool < 0) db.casinoMeta.rescuePool = 0;
+  return db.casinoMeta;
+}
+
+function applyPoolDelta(tax, cashback) {
+  const meta = ensureCasinoMeta();
+  if (tax > 0) meta.rescuePool += tax;
+  if (cashback > 0) meta.rescuePool = Math.max(0, meta.rescuePool - cashback);
+  return meta.rescuePool;
+}
 
 function load() {
   try {
@@ -115,10 +164,11 @@ function load() {
       db = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
       if (!db.users) db.users = {};
       if (!Array.isArray(db.chessHistory)) db.chessHistory = [];
+      ensureCasinoMeta();
     }
   } catch (err) {
     console.error('Error cargando stats.json:', err);
-    db = { users: {}, chessHistory: [] };
+    db = { users: {}, chessHistory: [], casinoMeta: { rescuePool: 0 } };
   }
 }
 
@@ -251,6 +301,7 @@ function ensureUserSync(user) {
   if (!p.games.futbolin) p.games.futbolin = emptyGame(false);
   if (!p.games.jenga) p.games.jenga = emptyGame(false);
   ensureCasinoShape(p);
+  applyMonthlyReset(p);
   applyDailyLoanPenalty(p);
   return p;
 }
@@ -359,6 +410,7 @@ export const store = {
   async getCasinoState(user) {
     const p = ensureUserSync(user);
     const c = ensureCasinoShape(p);
+    const meta = ensureCasinoMeta();
     return {
       balance: c.balance,
       debt: c.debt,
@@ -366,9 +418,27 @@ export const store = {
       wins: c.wins,
       losses: c.losses,
       draws: c.draws,
+      streak: c.streak,
+      bestStreak: c.bestStreak,
       loansTaken: c.loansTaken,
+      loanAllInAvailable: Boolean(c.loanAllInAvailable),
       lastLoanPenaltyAt: c.lastLoanPenaltyAt,
+      lastResetMonth: c.lastResetMonth,
+      rescuePool: meta.rescuePool,
     };
+  },
+
+  async getCasinoPool() {
+    return ensureCasinoMeta().rescuePool;
+  },
+
+  async consumeLoanAllIn(user) {
+    const p = ensureUserSync(user);
+    const c = ensureCasinoShape(p);
+    if (!c.loanAllInAvailable) return false;
+    c.loanAllInAvailable = false;
+    persist();
+    return true;
   },
 
   async setCasinoBalance(user, newBalance) {
@@ -390,14 +460,33 @@ export const store = {
   async takeLoan(user, amount = LOAN_AMOUNT) {
     const p = ensureUserSync(user);
     const c = ensureCasinoShape(p);
+    if (c.balance >= LOAN_ELIGIBLE_BALANCE_THRESHOLD) {
+      return {
+        error: `Solo puedes pedir un préstamo cuando tienes menos de ${LOAN_ELIGIBLE_BALANCE_THRESHOLD} €.`,
+        balance: c.balance,
+        debt: c.debt,
+        elo: c.elo,
+        loansTaken: c.loansTaken,
+        loanAllInAvailable: Boolean(c.loanAllInAvailable),
+        rescuePool: ensureCasinoMeta().rescuePool,
+      };
+    }
     const loan = Math.max(100, Math.min(5000, Math.round(Number(amount) || LOAN_AMOUNT)));
     if (c.debt === 0) c.lastLoanPenaltyAt = Date.now();
     c.balance += loan;
     c.debt += loan;
     c.loansTaken += 1;
+    c.loanAllInAvailable = true;
     pushRecent(p, { game: 'casino', result: 'd', eloDelta: 0, euroDelta: loan, opponent: 'Préstamo solicitado' });
     persist();
-    return { balance: c.balance, debt: c.debt, elo: c.elo, loansTaken: c.loansTaken };
+    return {
+      balance: c.balance,
+      debt: c.debt,
+      elo: c.elo,
+      loansTaken: c.loansTaken,
+      loanAllInAvailable: true,
+      rescuePool: ensureCasinoMeta().rescuePool,
+    };
   },
 
   async repayLoan(user, rawAmount) {
@@ -410,19 +499,45 @@ export const store = {
     if (pay <= 0) return { error: 'Cantidad inválida.', balance: c.balance, debt: c.debt, elo: c.elo };
     c.balance -= pay;
     c.debt -= pay;
-    if (c.debt === 0) c.lastLoanPenaltyAt = Date.now();
+    if (c.debt === 0) {
+      c.lastLoanPenaltyAt = Date.now();
+      c.loanAllInAvailable = false;
+    }
     pushRecent(p, { game: 'casino', result: 'w', eloDelta: 0, euroDelta: -pay, opponent: c.debt === 0 ? 'Préstamo liquidado' : 'Abono a préstamo' });
     persist();
-    return { paid: pay, balance: c.balance, debt: c.debt, elo: c.elo, loansTaken: c.loansTaken };
+    return {
+      paid: pay,
+      balance: c.balance,
+      debt: c.debt,
+      elo: c.elo,
+      loansTaken: c.loansTaken,
+      loanAllInAvailable: Boolean(c.loanAllInAvailable),
+      rescuePool: ensureCasinoMeta().rescuePool,
+    };
   },
 
   async applyAllLoanPenalties() {
     let changed = false;
     for (const u of Object.values(db.users)) {
       if (isBotUser(u)) continue;
+      if (applyMonthlyReset(u)) changed = true;
       if (applyDailyLoanPenalty(u) !== 0) changed = true;
     }
     if (changed) persist();
+    return changed;
+  },
+
+  async applyAllMonthlyResets() {
+    let changed = false;
+    const now = Date.now();
+    for (const u of Object.values(db.users)) {
+      if (isBotUser(u)) continue;
+      if (applyMonthlyReset(u, now)) changed = true;
+    }
+    if (changed) {
+      ensureCasinoMeta().rescuePool = 0;
+      persist();
+    }
     return changed;
   },
 
@@ -472,42 +587,98 @@ export const store = {
     };
   },
 
-  // Blackjack mano contra banca: outcome = 'w' | 'l' | 'd' (ELO unificado: +3/+5 / -3)
+  // Blackjack mano contra banca: outcome = 'w' | 'l' | 'd' (ELO unificado + Fair Play por racha)
   async recordBlackjackHand(user, outcome, euroDelta, isBlackjack = false) {
     const p = ensureUserSync(user);
     const c = ensureCasinoShape(p);
-    const delta = outcome === 'w' ? (isBlackjack ? 5 : 3) : outcome === 'l' ? -3 : 0;
+    const rawDelta = outcome === 'w' ? (isBlackjack ? 5 : 3) : outcome === 'l' ? -3 : 0;
+    const fp = applyFairPlaySettlement({
+      rawNetEuro: euroDelta,
+      rawEloDelta: rawDelta,
+      currentStreak: c.streak,
+      outcome,
+    });
+
+    if (fp.tax > 0) c.balance = Math.max(0, Math.round(c.balance - fp.tax));
+    if (fp.cashback > 0) c.balance = Math.max(0, Math.round(c.balance + fp.cashback));
+    const rescuePool = applyPoolDelta(fp.tax, fp.cashback);
+
     const prevElo = c.elo;
-    c.elo = Math.max(100, c.elo + delta);
+    c.elo = Math.max(100, c.elo + fp.finalEloDelta);
     const actualDelta = c.elo - prevElo;
 
     p.games.blackjack.elo = c.elo;
-    p.games.blackjack.netEuro += euroDelta;
+    p.games.blackjack.netEuro += fp.finalNetEuro;
     applyOutcome(p.games.blackjack, outcome);
     applyOutcome(c, outcome);
-    pushRecent(p, { game: 'blackjack', result: outcome, eloDelta: actualDelta, euroDelta, opponent: 'Banca' });
+    pushRecent(p, {
+      game: 'blackjack',
+      result: outcome,
+      eloDelta: actualDelta,
+      euroDelta: fp.finalNetEuro,
+      opponent: 'Banca',
+    });
 
     persist();
-    return { elo: c.elo, delta: actualDelta, balance: c.balance, debt: c.debt };
+    return {
+      elo: c.elo,
+      delta: actualDelta,
+      balance: c.balance,
+      debt: c.debt,
+      streak: c.streak,
+      tax: fp.tax,
+      cashback: fp.cashback,
+      finalNetEuro: fp.finalNetEuro,
+      loanAllInAvailable: Boolean(c.loanAllInAvailable),
+      rescuePool,
+    };
   },
 
-  // Ruleta europea contra banca: outcome = 'w' | 'l' | 'd' (ELO unificado: +3/+5 / -3)
+  // Ruleta europea contra banca: outcome = 'w' | 'l' | 'd' (ELO unificado + Fair Play por racha)
   async recordRouletteRound(user, outcome, euroDelta, isBigWin = false) {
     const p = ensureUserSync(user);
     const c = ensureCasinoShape(p);
-    const delta = outcome === 'w' ? (isBigWin ? 5 : 3) : outcome === 'l' ? -3 : 0;
+    const rawDelta = outcome === 'w' ? (isBigWin ? 5 : 3) : outcome === 'l' ? -3 : 0;
+    const fp = applyFairPlaySettlement({
+      rawNetEuro: euroDelta,
+      rawEloDelta: rawDelta,
+      currentStreak: c.streak,
+      outcome,
+    });
+
+    if (fp.tax > 0) c.balance = Math.max(0, Math.round(c.balance - fp.tax));
+    if (fp.cashback > 0) c.balance = Math.max(0, Math.round(c.balance + fp.cashback));
+    const rescuePool = applyPoolDelta(fp.tax, fp.cashback);
+
     const prevElo = c.elo;
-    c.elo = Math.max(100, c.elo + delta);
+    c.elo = Math.max(100, c.elo + fp.finalEloDelta);
     const actualDelta = c.elo - prevElo;
 
     p.games.roulette.elo = c.elo;
-    p.games.roulette.netEuro += euroDelta;
+    p.games.roulette.netEuro += fp.finalNetEuro;
     applyOutcome(p.games.roulette, outcome);
     applyOutcome(c, outcome);
-    pushRecent(p, { game: 'roulette', result: outcome, eloDelta: actualDelta, euroDelta, opponent: 'Ruleta' });
+    pushRecent(p, {
+      game: 'roulette',
+      result: outcome,
+      eloDelta: actualDelta,
+      euroDelta: fp.finalNetEuro,
+      opponent: 'Ruleta',
+    });
 
     persist();
-    return { elo: c.elo, delta: actualDelta, balance: c.balance, debt: c.debt };
+    return {
+      elo: c.elo,
+      delta: actualDelta,
+      balance: c.balance,
+      debt: c.debt,
+      streak: c.streak,
+      tax: fp.tax,
+      cashback: fp.cashback,
+      finalNetEuro: fp.finalNetEuro,
+      loanAllInAvailable: Boolean(c.loanAllInAvailable),
+      rescuePool,
+    };
   },
 
   // Jenga 3D: +1 ELO por pieza quitada, -5 ELO si tiras la torre (necesitas 5 piezas para no perder)
@@ -586,7 +757,7 @@ export const store = {
     return summary;
   },
 
-  // Poker mano multijugador: entries = [{ user, netEuro, rankScore }] (ELO unificado: +5 ganador, -3 perdedor)
+  // Poker mano multijugador: entries = [{ user, netEuro, rankScore }] (ELO unificado + Fair Play por racha)
   async recordPokerHand(entries) {
     const players = entries.map((e) => {
       const p = ensureUserSync(e.user);
@@ -599,12 +770,23 @@ export const store = {
     for (const pl of players) {
       const outcome = pl.netEuro > 0 ? 'w' : pl.netEuro < 0 ? 'l' : 'd';
       const rawDelta = pl.rankScore === 1 ? 5 : pl.netEuro < 0 ? -3 : 0;
+      const fp = applyFairPlaySettlement({
+        rawNetEuro: pl.netEuro,
+        rawEloDelta: rawDelta,
+        currentStreak: pl.casino.streak,
+        outcome,
+      });
+
+      if (fp.tax > 0) pl.casino.balance = Math.max(0, Math.round(pl.casino.balance - fp.tax));
+      if (fp.cashback > 0) pl.casino.balance = Math.max(0, Math.round(pl.casino.balance + fp.cashback));
+      const rescuePool = applyPoolDelta(fp.tax, fp.cashback);
+
       const prevElo = pl.casino.elo;
-      pl.casino.elo = Math.max(100, pl.casino.elo + rawDelta);
+      pl.casino.elo = Math.max(100, pl.casino.elo + fp.finalEloDelta);
       const actualDelta = pl.casino.elo - prevElo;
 
       pl.profile.games.poker.elo = pl.casino.elo;
-      pl.profile.games.poker.netEuro += pl.netEuro;
+      pl.profile.games.poker.netEuro += fp.finalNetEuro;
       applyOutcome(pl.profile.games.poker, outcome);
       applyOutcome(pl.casino, outcome);
 
@@ -618,11 +800,22 @@ export const store = {
         game: 'poker',
         result: outcome,
         eloDelta: actualDelta,
-        euroDelta: pl.netEuro,
+        euroDelta: fp.finalNetEuro,
         opponent: `${players.length - 1} rivales`,
       });
 
-      summary[pl.id] = { elo: pl.casino.elo, delta: actualDelta, balance: pl.casino.balance, debt: pl.casino.debt };
+      summary[pl.id] = {
+        elo: pl.casino.elo,
+        delta: actualDelta,
+        balance: pl.casino.balance,
+        debt: pl.casino.debt,
+        streak: pl.casino.streak,
+        tax: fp.tax,
+        cashback: fp.cashback,
+        finalNetEuro: fp.finalNetEuro,
+        loanAllInAvailable: Boolean(pl.casino.loanAllInAvailable),
+        rescuePool,
+      };
     }
 
     persist();

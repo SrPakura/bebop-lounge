@@ -236,8 +236,9 @@ io.on('connection', (socket) => {
   socket.on('casino:loan', async ({ amount } = {}, cb) => {
     const meta = socketMeta.get(socket.id);
     if (!meta) return cb?.({ error: 'No identificado' });
-    const account = await store.takeLoan(meta.user, amount || 1000);
-    cb?.({ ok: true, account });
+    const res = await store.takeLoan(meta.user, amount || 1000);
+    if (res.error) return cb?.({ error: res.error, account: res });
+    cb?.({ ok: true, account: res });
   });
 
   socket.on('casino:repay', async ({ amount } = {}, cb) => {
@@ -263,8 +264,10 @@ io.on('connection', (socket) => {
   });
 });
 
-// Comprobación horaria de penalización diaria por préstamos impagados (-5 ELO / día)
+// Comprobación horaria de reinicio mensual (día 1) y penalización diaria por préstamos impagados (-5 ELO / día)
+store.applyAllMonthlyResets().catch(() => {});
 setInterval(() => {
+  store.applyAllMonthlyResets().catch(() => {});
   store.applyAllLoanPenalties().catch(() => {});
 }, 60 * 60 * 1000);
 

@@ -229,7 +229,7 @@ export function mountPokerView({ container, socket, user, navigate }) {
                <div class="pk-sb-row ${r.won ? 'win' : r.netEuro < 0 ? 'loss' : ''}">
                  <span class="pk-sb-name">${escapeHtml(r.username)}</span>
                  <span class="pk-sb-hand">${escapeHtml(r.handName || '')}</span>
-                 <span class="pk-sb-euro">${r.netEuro >= 0 ? '+' : ''}${r.netEuro} €</span>
+                 <span class="pk-sb-euro">${r.netEuro >= 0 ? '+' : ''}${r.netEuro} €${r.tax ? ` <em class="fp-tax">(-${r.tax}€)</em>` : r.cashback ? ` <em class="fp-cb">(+${r.cashback}€)</em>` : ''}</span>
                  <span class="pk-sb-elo">${r.eloDelta >= 0 ? '+' : ''}${r.eloDelta} ELO</span>
                </div>
              `).join('')}
@@ -291,11 +291,16 @@ export function mountPokerView({ container, socket, user, navigate }) {
               ? `<span class="noir-badge blind">${s.streetBet} €</span>`
               : '';
 
+        const sb = s.streakBadge
+          ? `<span class="fp-streak ${s.streakBadge.kind}">${escapeHtml(s.streakBadge.label)}</span>`
+          : '';
+
         return `
           <div class="noir-seat-anchor filled ${isMe ? 'me' : ''} ${isTurn ? 'turn' : ''} ${s.folded ? 'folded' : ''}" data-seat-anchor="${idx}">
             <div class="noir-tag">
               <strong>${escapeHtml(s.username)}${isD ? ' <em class="noir-d">D</em>' : ''}</strong>
               <span>${s.chips} €</span>
+              ${sb}
             </div>
             ${badge}
           </div>
@@ -345,7 +350,8 @@ export function mountPokerView({ container, socket, user, navigate }) {
 
     if (state.turnIdx === idx && state.phase !== 'waiting' && state.phase !== 'showdown') {
       const toCall = Math.max(0, state.currentBet - s.streetBet);
-      const maxTotal = s.streetBet + s.chips;
+      const capRem = Number.isFinite(s.maxTotalBet) ? Math.max(0, s.maxTotalBet - s.totalBet) : s.chips;
+      const maxTotal = s.streetBet + Math.min(s.chips, capRem);
       const minTotal = Math.min(maxTotal, state.currentBet + state.minRaise);
       const canRaise = maxTotal > state.currentBet;
 

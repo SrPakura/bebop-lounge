@@ -107,6 +107,11 @@ export function mountRouletteView({ container, socket, user, navigate }) {
 
   function addBet(type, value) {
     if (seatedIdx < 0 || !state || state.phase !== 'betting' || state.myLocked) return;
+    const maxBet = Number.isFinite(state?.fairPlay?.myMaxBet) ? state.fairPlay.myMaxBet : account.balance;
+    if (draftTotal() + selectedChip > maxBet) {
+      showErr(`Fair Play: el máximo de esta ronda es ${maxBet} €.`);
+      return;
+    }
     if (account.balance - draftTotal() < selectedChip) {
       showErr('Saldo insuficiente para esa ficha.');
       return;
@@ -157,10 +162,15 @@ export function mountRouletteView({ container, socket, user, navigate }) {
         ? `<span class="noir-badge blind">${p.totalBet} €</span>`
         : `<span class="noir-badge act">${state?.phase === 'spinning' ? 'Girando...' : 'Apostando...'}</span>`;
 
+      const sb = p.streakBadge
+        ? `<span class="fp-streak ${p.streakBadge.kind}">${escapeHtml(p.streakBadge.label)}</span>`
+        : '';
+
       html.push(`
         <div class="noir-seat-anchor filled ${idx === seatedIdx ? 'me' : ''}" data-seat-anchor="${idx}">
           <div class="noir-tag">
             <strong>${escapeHtml(p.username)}</strong>
+            ${sb}
           </div>
           ${badge}
         </div>
@@ -268,6 +278,11 @@ export function mountRouletteView({ container, socket, user, navigate }) {
         </div>
       `;
     } else if (phase === 'betting' && !locked) {
+      const fp = state?.fairPlay;
+      const maxBet = Number.isFinite(fp?.myMaxBet) ? fp.myMaxBet : account.balance;
+      const capLabel = fp?.canAllIn
+        ? (fp.loanAllInAvailable ? 'All-in préstamo' : 'All-in bajo saldo')
+        : `Máx. ${maxBet} €`;
       controlsHtml = `
         <div class="bj-chips">
           ${CHIP_AMOUNTS.map((amt) => `
@@ -278,6 +293,7 @@ export function mountRouletteView({ container, socket, user, navigate }) {
           <button class="pchip-btn ghost" id="rlClear">Limpiar</button>
         </div>
         <div class="casino-actions">
+          <span class="fp-cap-chip ${fp?.canAllIn ? 'allin' : ''}">${capLabel}</span>
           <span class="rl-bal-inline">${account.balance} €</span>
           <button class="cbtn primary" id="rlConfirm" ${total < 5 ? 'disabled' : ''}>Apostar ${total} €</button>
           <button class="cbtn ghost" id="rlLeave">Levantarse</button>
@@ -368,7 +384,7 @@ export function mountRouletteView({ container, socket, user, navigate }) {
                ${rows.map((r) => `
                  <div class="pk-sb-row ${r.won ? 'win' : r.netEuro < 0 ? 'loss' : ''}">
                    <span class="pk-sb-name">${escapeHtml(r.username)}</span>
-                   <span class="pk-sb-euro">${r.netEuro >= 0 ? '+' : ''}${r.netEuro} €</span>
+                   <span class="pk-sb-euro">${r.netEuro >= 0 ? '+' : ''}${r.netEuro} €${r.tax ? ` <em class="fp-tax">(-${r.tax}€)</em>` : r.cashback ? ` <em class="fp-cb">(+${r.cashback}€)</em>` : ''}</span>
                    <span class="pk-sb-elo">${r.eloDelta >= 0 ? '+' : ''}${r.eloDelta} ELO</span>
                  </div>
                `).join('')}

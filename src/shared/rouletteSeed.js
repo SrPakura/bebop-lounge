@@ -28,6 +28,12 @@ export function mulberry32(seed) {
 }
 
 export function generateSeed() {
+  const c = globalThis.crypto;
+  if (c && typeof c.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    c.getRandomValues(buf);
+    return 100000 + (buf[0] % 900000);
+  }
   return Math.floor(100000 + Math.random() * 900000);
 }
 

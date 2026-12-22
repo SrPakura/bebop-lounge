@@ -112,26 +112,32 @@ export function mountCasinoView({ container, socket, navigate }) {
     const hasDebt = account.debt > 0;
     const canRepay = hasDebt && account.balance > 0;
     const repayAmt = Math.min(account.balance, account.debt);
+    const canTakeLoan = account.balance < 200;
+    const pool = Number(account.rescuePool) || 0;
 
     dockEl.innerHTML = `
       <div class="cas3d-wallet">
         <span class="cas3d-pill"><strong>${account.balance} €</strong> <small>Saldo</small></span>
         <span class="cas3d-pill elo"><strong>${account.elo}</strong> <small>ELO</small></span>
+        <span class="cas3d-pill fp-pool" title="Bote alimentado por el impuesto a las rachas ganadoras para pagar reembolsos"><strong>${pool} €</strong> <small>Bote Fair Play</small></span>
+        ${account.loanAllInAvailable ? `<span class="cas3d-pill fp-allin"><strong>All-in</strong> <small>Rescate listo</small></span>` : ''}
         ${hasDebt ? `<span class="cas3d-pill debt"><strong>-${account.debt} €</strong> <small>Deuda (-5 ELO/d)</small></span>` : ''}
       </div>
       <div class="casino-actions">
-        <button class="cbtn ${account.balance < 20 ? 'primary' : ''}" id="casTakeLoan">+ Préstamo 1000 €</button>
+        <button class="cbtn ${canTakeLoan ? 'primary' : ''}" id="casTakeLoan" ${canTakeLoan ? '' : 'disabled'} title="${canTakeLoan ? 'Disponible con saldo < 200 €' : 'Solo disponible si tienes menos de 200 €'}">+ Préstamo 1000 €</button>
         ${hasDebt ? `<button class="cbtn primary" id="casRepayLoan" ${canRepay ? '' : 'disabled'}>Pagar ${repayAmt} €</button>` : ''}
       </div>
+      <span class="fp-reset-note">Fair Play activo · Reset de saldo y deudas el día 1 de cada mes</span>
     `;
 
     dockEl.querySelector('#casTakeLoan').onclick = () => {
+      if (!canTakeLoan) return;
       sounds.chip();
       socket.emit('casino:loan', { amount: 1000 }, (res) => {
         if (res?.ok) {
           account = res.account;
           renderDock();
-          showToast('Préstamo de +1000 € concedido (-5 ELO/día hasta pagarlo).', true);
+          showToast('Préstamo de +1000 € concedido (1 All-in de rescate disponible, -5 ELO/día).', true);
         } else {
           showToast(res?.error || 'No se pudo pedir el préstamo.');
         }

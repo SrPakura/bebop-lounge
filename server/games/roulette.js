@@ -1,4 +1,5 @@
 import { generateSeed, resolveRouletteSeed, payoutMultiplier, getNumberColor } from '../../src/shared/rouletteSeed.js';
+import { getFairPlayCap, canUseAllInOverride, describeStreakBadge } from './fairPlay.js';
 
 const BET_WINDOW_MS = 14_000;
 const PAYOUT_SHOW_MS = 4_200;
@@ -47,8 +48,19 @@ function clearTimer(table) {
   table.deadline = null;
 }
 
+function getTableCap(table) {
+  const balances = Array.from(table.players.values())
+    .map((p) => (p.balance || 0) + (p.locked ? p.totalBet : 0))
+    .filter((b) => b > 0);
+  return getFairPlayCap(balances, 5);
+}
+
 function serializeTable(table, viewerUserId = null) {
   const me = viewerUserId ? table.players.get(viewerUserId) : null;
+  const tableCap = getTableCap(table);
+  const myBalance = me?.balance ?? 0;
+  const myCanAllIn = canUseAllInOverride(myBalance, me?.loanAllInAvailable);
+  const myMaxBet = myCanAllIn ? myBalance : Math.min(myBalance, tableCap);
   return {
     phase: table.phase,
     seed: table.seed,
@@ -63,10 +75,20 @@ function serializeTable(table, viewerUserId = null) {
     myBets: me?.bets || [],
     myLocked: Boolean(me?.locked),
     myTotalBet: me?.totalBet || 0,
+    fairPlay: {
+      cap: tableCap,
+      myMaxBet,
+      canAllIn: myCanAllIn,
+      loanAllInAvailable: Boolean(me?.loanAllInAvailable),
+      active: true,
+    },
     players: Array.from(table.players.values()).map((p) => ({
       userId: p.userId,
       username: p.username,
       avatar: p.avatar || null,
+      balance: p.balance || 0,
+      streak: p.streak || 0,
+      streakBadge: describeStreakBadge(p.streak || 0),
       totalBet: p.totalBet,
       locked: p.locked,
       betsCount: p.bets.length,
@@ -174,11 +196,17 @@ async function resolvePayouts(table, resolved) {
           avatar: p.avatar || null,
           totalBet: p.totalBet,
           returned,
-          netEuro,
+          netEuro: res.finalNetEuro ?? netEuro,
+          rawNetEuro: netEuro,
+          tax: res.tax || 0,
+          cashback: res.cashback || 0,
           eloDelta: res.delta,
           balance: res.balance,
-          won: netEuro > 0,
+          won: (res.finalNetEuro ?? netEuro) > 0,
         };
+        p.balance = res.balance;
+        p.streak = res.streak ?? 0;
+        p.loanAllInAvailable = Boolean(res.loanAllInAvailable);
         p.lastResult = item;
         results.push(item);
       })().catch((err) => console.error('Error guardando Ruleta:', err))
@@ -242,6 +270,25 @@ function validateBets(rawBets) {
     }
   }
   if (!valid.length || total <= 0) return { error: 'Selecciona al menos una apuesta válida (mín. 5 €).' };
+
+  // Fair Play: evitar apuestas contradictorias para limpiar racha o farmear ELO
+  const hasColor = new Set(valid.filter((b) => b.type === 'color').map((b) => b.value));
+  if (hasColor.has('red') && hasColor.has('black')) {
+    return { error: 'Fair Play: no puedes apostar a Rojo y Negro en la misma tirada.' };
+  }
+  const hasParity = new Set(valid.filter((b) => b.type === 'parity').map((b) => b.value));
+  if (hasParity.has('even') && hasParity.has('odd')) {
+    return { error: 'Fair Play: no puedes apostar a Par e Impar en la misma tirada.' };
+  }
+  const hasHalf = new Set(valid.filter((b) => b.type === 'half').map((b) => b.value));
+  if (hasHalf.has('low') && hasHalf.has('high')) {
+    return { error: 'Fair Play: no puedes apostar a 1–18 y 19–36 en la misma tirada.' };
+  }
+  const hasDozen = new Set(valid.filter((b) => b.type === 'dozen').map((b) => b.value));
+  if (hasDozen.size >= 3) {
+    return { error: 'Fair Play: no puedes cubrir las 3 docenas a la vez.' };
+  }
+
   return { bets: valid, total };
 }
 
@@ -268,18 +315,22 @@ export function registerRoulette(socket, ctx) {
   storeRef = ctx.store;
   onPresenceChange = ctx.broadcastCasinoPresence;
 
-  socket.on('rl:watch', (_payload, cb) => {
+  socket.on('rl:watch', async (_payload, cb) => {
     const meta = ctx.socketMeta.get(socket.id);
     if (!meta) return cb?.({ ok: false });
     socket.data.userId = meta.user.id;
     const table = getOrCreateTable(meta.channelId);
     socket.join(`rl:${meta.channelId}`);
+    const acct = await storeRef.getCasinoState(meta.user);
 
     if (!table.players.has(meta.user.id)) {
       table.players.set(meta.user.id, {
         userId: meta.user.id,
         username: meta.user.username,
         avatar: meta.user.avatar || null,
+        balance: acct.balance,
+        streak: acct.streak || 0,
+        loanAllInAvailable: Boolean(acct.loanAllInAvailable),
         socketIds: new Set([socket.id]),
         bets: [],
         totalBet: 0,
@@ -291,6 +342,9 @@ export function registerRoulette(socket, ctx) {
       p.socketIds.add(socket.id);
       p.username = meta.user.username;
       p.avatar = meta.user.avatar || p.avatar;
+      p.balance = acct.balance;
+      p.streak = acct.streak || 0;
+      p.loanAllInAvailable = Boolean(acct.loanAllInAvailable);
     }
 
     broadcast(table);
@@ -331,12 +385,27 @@ export function registerRoulette(socket, ctx) {
     if (validated.error) return cb?.({ error: validated.error });
 
     const acct = await storeRef.getCasinoState(meta.user);
+    p.balance = acct.balance;
+    p.streak = acct.streak || 0;
+    p.loanAllInAvailable = Boolean(acct.loanAllInAvailable);
     if (acct.balance < validated.total) {
       return cb?.({ error: 'Saldo insuficiente. Pide un préstamo en el lobby del Casino.', needLoan: true });
     }
 
+    const tableCap = getTableCap(table);
+    const canAllIn = canUseAllInOverride(acct.balance, acct.loanAllInAvailable);
+    const maxBet = canAllIn ? acct.balance : Math.min(acct.balance, tableCap);
+    if (validated.total > maxBet) {
+      return cb?.({ error: `Fair Play: el máximo de esta ronda es ${maxBet} € (50% del saldo más bajo).` });
+    }
+    if (validated.total > tableCap && acct.loanAllInAvailable) {
+      p.loanAllInAvailable = false;
+      await storeRef.consumeLoanAllIn(meta.user);
+    }
+
     await storeRef.addCasinoBalance(meta.user, -validated.total);
     await storeRef.recordJoinTable(meta.user, 'roulette');
+    p.balance = acct.balance - validated.total;
     p.bets = validated.bets;
     p.totalBet = validated.total;
     p.locked = true;

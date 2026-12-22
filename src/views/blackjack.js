@@ -197,16 +197,26 @@ export function mountBlackjackView({ container, socket, user, navigate }) {
             ? `<span class="noir-badge blind">${s.pendingBet} €</span>`
             : `<span class="noir-badge act">${state.phase === 'betting' ? 'Apostando...' : 'Esperando'}</span>`;
 
+        const fpNote = out?.tax
+          ? ` <em class="fp-tax">(-${out.tax}€ racha)</em>`
+          : out?.cashback
+            ? ` <em class="fp-cb">(+${out.cashback}€ rescate)</em>`
+            : '';
+        const sb = s.streakBadge
+          ? `<span class="fp-streak ${s.streakBadge.kind}">${escapeHtml(s.streakBadge.label)}</span>`
+          : '';
+
         return `
           <div class="noir-seat-anchor filled ${isMe ? 'me' : ''} ${isTurn ? 'turn' : ''}" data-seat-anchor="${idx}">
             ${out
               ? `<div class="noir-outcome ${out.outcome === 'w' ? 'win' : out.outcome === 'l' ? 'loss' : 'push'}">
-                   ${out.netEuro >= 0 ? '+' : ''}${out.netEuro} € · ${out.eloDelta >= 0 ? '+' : ''}${out.eloDelta} ELO
+                   ${out.netEuro >= 0 ? '+' : ''}${out.netEuro} € · ${out.eloDelta >= 0 ? '+' : ''}${out.eloDelta} ELO${fpNote}
                  </div>`
               : ''}
             <div class="noir-tag">
               <strong>${escapeHtml(s.username)}</strong>
               <span>${s.chips} €</span>
+              ${sb}
             </div>
             <div class="noir-badge-row">${handMeta}</div>
           </div>
@@ -263,15 +273,20 @@ export function mountBlackjackView({ container, socket, user, navigate }) {
         return;
       }
 
-      if (draftBet > s.chips) draftBet = s.chips;
+      const maxBet = Number.isFinite(s.maxBet) ? s.maxBet : s.chips;
+      if (draftBet > maxBet) draftBet = maxBet;
+      const capLabel = s.canAllIn
+        ? (s.loanAllInAvailable ? 'All-in préstamo listo' : 'All-in saldo bajo')
+        : `Tope Fair Play: ${maxBet} €`;
 
       dock.innerHTML = `
         <div class="bj-chips">
-          ${CHIP_AMOUNTS.map((amt) => `<button class="casino-chip-btn" data-add="${amt}" ${s.chips - draftBet < amt ? 'disabled' : ''} title="Añadir ${amt} €">${renderPokerChipSvg(amt)}</button>`).join('')}
-          <button class="pchip-btn" id="bjAllIn">Todo</button>
+          ${CHIP_AMOUNTS.map((amt) => `<button class="casino-chip-btn" data-add="${amt}" ${maxBet - draftBet < amt ? 'disabled' : ''} title="Añadir ${amt} €">${renderPokerChipSvg(amt)}</button>`).join('')}
+          <button class="pchip-btn" id="bjAllIn">${s.canAllIn ? 'All-in' : `Máx ${maxBet} €`}</button>
           <button class="pchip-btn ghost" id="bjClear">Limpiar</button>
         </div>
         <div class="casino-actions">
+          <span class="fp-cap-chip ${s.canAllIn ? 'allin' : ''}">${capLabel}</span>
           <button class="cbtn primary" id="bjBetGo" ${draftBet < 10 ? 'disabled' : ''}>Apostar ${draftBet} €</button>
           <button class="cbtn ghost" id="bjLeave">Levantarse</button>
         </div>
@@ -280,11 +295,11 @@ export function mountBlackjackView({ container, socket, user, navigate }) {
       dock.querySelectorAll('[data-add]').forEach((b) => {
         b.onclick = () => {
           sounds.chip();
-          draftBet = Math.min(s.chips, draftBet + Number(b.dataset.add));
+          draftBet = Math.min(maxBet, draftBet + Number(b.dataset.add));
           renderDock();
         };
       });
-      dock.querySelector('#bjAllIn').onclick = () => { sounds.chip(); draftBet = s.chips; renderDock(); };
+      dock.querySelector('#bjAllIn').onclick = () => { sounds.chip(); draftBet = maxBet; renderDock(); };
       dock.querySelector('#bjClear').onclick = () => { draftBet = 0; renderDock(); };
       dock.querySelector('#bjBetGo').onclick = () => {
         if (draftBet < 10) return;

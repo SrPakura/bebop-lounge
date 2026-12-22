@@ -16,6 +16,7 @@ import './style.css';
 const appEl = document.getElementById('app');
 
 let socket = null;
+let discordSdk = null;
 let currentUser = null;
 let channelId = 'local-lobby';
 let onlineUsers = [];
@@ -57,6 +58,7 @@ async function initIdentity() {
 
   const sdk = new DiscordSDK(discordClientId);
   await sdk.ready();
+  discordSdk = sdk;
 
   const { code } = await sdk.commands.authorize({
     client_id: discordClientId,
@@ -106,9 +108,12 @@ function renderShell() {
           <button class="rail-btn" data-tab="futbolin" title="Futbolín 3D">${ICONS.futbolin}</button>
           <button class="rail-btn" data-tab="jenga" title="Jenga 3D">${ICONS.jenga}</button>
         </div>
-        <button class="rail-avatar" data-tab="profile" id="railAvatar" title="Perfil">
-          ${renderAvatarContent(currentUser)}
-        </button>
+        <div class="rail-bottom" style="display:flex;flex-direction:column;align-items:center;gap:8px;">
+          <button class="rail-btn" id="railInviteBtn" title="Invitar al canal">${ICONS.userPlus}</button>
+          <button class="rail-avatar" data-tab="profile" id="railAvatar" title="Perfil">
+            ${renderAvatarContent(currentUser)}
+          </button>
+        </div>
       </nav>
       <main class="panel">
         <div id="viewMount" style="height:100%;width:100%;"></div>
@@ -123,6 +128,57 @@ function renderShell() {
   appEl.querySelectorAll('[data-tab]').forEach((btn) => {
     btn.onclick = () => navigate(btn.dataset.tab);
   });
+  appEl.querySelector('#railInviteBtn').onclick = () => openDiscordInvite();
+}
+
+const TAB_LABELS = {
+  chess: 'Ajedrez',
+  casino: 'Casino',
+  blackjack: 'Blackjack',
+  poker: 'Poker',
+  roulette: 'Ruleta',
+  bombparty: 'BombParty',
+  futbolin: 'Futbolín 3D',
+  jenga: 'Jenga 3D',
+  profile: 'Bebop Lounge',
+};
+
+function showSimpleToast(text) {
+  if (!toastStackEl) return;
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.innerHTML = `<div class="toast-text">${escapeHtml(text)}</div>`;
+  toastStackEl.appendChild(el);
+  setTimeout(() => el.remove(), 3200);
+}
+
+async function openDiscordInvite() {
+  const gameLabel = TAB_LABELS[activeTab] || 'Bebop Lounge';
+  if (discordSdk) {
+    try {
+      await discordSdk.commands.openInviteDialog();
+      return;
+    } catch (err) {
+      console.warn('openInviteDialog falló, intentando shareLink:', err);
+    }
+    try {
+      await discordSdk.commands.shareLink({
+        message: `¡Únete a jugar ${gameLabel} en Bebop Lounge!`,
+      });
+      return;
+    } catch (err) {
+      console.warn('shareLink falló:', err);
+    }
+    showSimpleToast('No se pudo abrir la invitación de Discord.');
+    return;
+  }
+
+  try {
+    await navigator.clipboard.writeText(window.location.href);
+    showSimpleToast('Enlace copiado (fuera de Discord no hay tarjeta nativa).');
+  } catch {
+    showSimpleToast('Abre la app dentro de Discord para enviar invitaciones al canal.');
+  }
 }
 
 function setActiveRail(tab) {
